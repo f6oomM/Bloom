@@ -395,6 +395,8 @@ function App() {
             <label className="mb-2 block font-medium">Application Deadline</label>
             <input
               type="date"
+              lang="en-US"
+        
               value={form.deadline}
               onChange={e => setForm({ ...form, deadline: e.target.value })}
               className="mb-6 w-full rounded-lg border border-gray-200 p-3"
