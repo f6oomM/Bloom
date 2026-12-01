@@ -88,17 +88,12 @@ from fastapi import status
 from ..models import User
 
 
-def get_current_organization():
-    """
-    Temporary secure placeholder.
 
-    Replace with Weam's authenticated organization
-    dependency when the login system is ready.
-    """
-    raise HTTPException(
-        status_code=503,
-        detail="Organization authentication is not ready"
-    )
+from .auth import require_roles
+from ..models import UserRole
+
+get_current_organization = require_roles(UserRole.organization)
+
 
 
 @router.post("/opportunities", status_code=status.HTTP_201_CREATED)
