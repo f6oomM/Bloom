@@ -225,27 +225,3 @@ CREATE TABLE email_verifications (
   CONSTRAINT fk_ev_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   INDEX idx_ev_user (user_id, is_used)
 ) ENGINE=InnoDB;
-
-
-USE bloom;
-
-INSERT INTO users (email, password_hash, role, is_active)
-VALUES
-(
-    'Admin_Bloom3223@gmail.com',
-    '$2b$12$yCWG2FEKfvL356ogbQCa..OtZI0xwCVHlYCqu5//YdRPUDbwMHFEi',
-    'admin',
-    1
-),
-(
-    'MaewBloom7261@gmail.com',
-    '$2b$12$0mR40QRfN3aMbtNX/GLse.JGRUG.TtEZDHU/ZFJWOmpb8VuhJR41O',
-    'admin',
-    1
-),
-(
-    'BloAdmin4251@gmail.com',
-    '$2b$12$omMaKXk0PvqeSM4u4aPSMOGbbhNb1nEsKm4IAgFqPRJydUppqClT6',
-    'admin',
-    1
-);
