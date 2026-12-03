@@ -25,10 +25,11 @@ Bloom/
 |   |       |-- opportunities.py     Create, list, search and filter opportunities
 |   |       `-- admin.py             Approve or reject organizations and posts
 |   |-- database/
-|   |   `-- schema.sql           MySQL schema (16 tables)
+|   |   |-- schema.sql           MySQL schema (16 tables)
+|   |   `-- seed.sql             Demo data (fictional accounts and opportunities)
 |   `-- tests/
 |       `-- test_health.py       Automated tests (pytest)
-|-- frontend/                    React + Tailwind app (created by the frontend team)
+|-- frontend/                    React + Tailwind app (Vite)
 `-- docs/
     |-- database-schema.md       Description of every table
     `-- bloom-erd.png            Database diagram (ERD)
@@ -53,16 +54,40 @@ Need a new table or column? Ask Fatimah, or open a pull request that changes bot
 ## Getting started
 
 ### 1. Database (MySQL 8)
-    mysql -u root -p < backend/database/schema.sql
-    mysql -u root -p -e "CREATE USER 'bloom_user'@'localhost' IDENTIFIED BY 'choose-a-password'; GRANT ALL ON bloom.* TO 'bloom_user'@'localhost';"
+Open the MySQL client and log in as root:
+
+    mysql -u root -p
+
+Then, inside the `mysql>` prompt (use forward slashes in the path, also on Windows):
+
+    source C:/path/to/Bloom/backend/database/schema.sql
+    source C:/path/to/Bloom/backend/database/seed.sql
+    CREATE USER 'bloom_user'@'localhost' IDENTIFIED BY 'choose-a-password';
+    GRANT ALL ON bloom.* TO 'bloom_user'@'localhost';
+    exit
+
+`SHOW TABLES;` should list 16 tables after `schema.sql`.
+
+`seed.sql` is optional demo data (all fictional): 28 accounts and 26 opportunities in the 13 regional capitals of Saudi Arabia, with applications, teams and notifications. Before running it, open the file and replace `PASTE_BCRYPT_HASH_HERE` if it is still there. The hash must be made with bcrypt, for example (after step 2 below):
+
+    python -c "import bcrypt; print(bcrypt.hashpw(b'Demo@1234', bcrypt.gensalt()).decode())"
+
+To start over: `DROP DATABASE bloom;` and run `schema.sql` and `seed.sql` again.
 
 ### 2. Backend
     cd backend
     python -m venv .venv
     .venv\Scripts\activate          # Windows   (Mac/Linux: source .venv/bin/activate)
     pip install -r requirements.txt
-    cp .env.example .env            # then edit .env with your password and a secret key
+    cp .env.example .env            # Windows PowerShell: copy .env.example .env
     uvicorn app.main:app --reload
+
+Edit `.env` before starting the server:
+- `DATABASE_URL=mysql+pymysql://bloom_user:YOUR_PASSWORD@localhost:3306/bloom`
+- `JWT_SECRET_KEY=` a long random string. Create one with `python -c "import secrets; print(secrets.token_hex(32))"`. The name must be exactly `JWT_SECRET_KEY`, otherwise login fails with "Authentication service is not configured".
+- `SMTP_EMAIL` and `SMTP_APP_PASSWORD` are needed only for the student email verification code.
+
+Restart uvicorn after changing `.env`; it does not reload it by itself.
 
 Open http://localhost:8000/docs (Swagger UI). `GET /health` should return `{"status":"ok"}`.
 
@@ -71,7 +96,20 @@ Run the tests (from `backend/`): `python -m pytest`
 Alternative to running `schema.sql`: `python -m app.init_db` creates the tables from the models.
 
 ### 3. Frontend
-The frontend developers create the React + Tailwind app inside the `frontend/` folder.
+    cd frontend
+    npm install
+    npm run dev
+
+Open http://localhost:5173. Requests that start with `/api` are forwarded to the backend on port 8000 (see `frontend/vite.config.js`), so start the backend first.
+
+### Demo accounts
+Created by `seed.sql`. The password for all of them is the one you hashed (`Demo@1234` in the example above).
+
+| Role | Email |
+|---|---|
+| Admin | `admin@bloom.test` |
+| Organization | `org.riyadh@bloom.test` (one per capital, e.g. `org.dammam@bloom.test`) |
+| Student | `noura.alharbi@bloom.test` |
 
 ## Git workflow 
 | Branch | Purpose | Who changes it |
