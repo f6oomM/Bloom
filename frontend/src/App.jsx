@@ -1,5 +1,430 @@
-import StudentProfile from "./pages/StudentProfile";
+import { useEffect, useState } from 'react'
 
-export default function App() {
-  return <StudentProfile />;
+const API = import.meta.env.VITE_API_URL || '/api'
+const titleCase = value => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())
+const emptyForm = () => ({ title: '', category: 'internship', description: '', deadline: '' })
+const date = value => value ? value.slice(0, 10) : ''
+async function request(path, token, method = 'GET', body) {
+  const response = await fetch(API + path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })
+  const data = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : data?.detail ? JSON.stringify(data.detail) : `Request failed (${response.status})`)
+  return data
 }
+function App() {
+  const [session, setSession] = useState(null)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const role = titleCase(session?.role)
+  const [page, setPage] = useState('Dashboard')
+  const [organizations, setOrganizations] = useState([])
+  const [opportunities, setOpportunities] = useState([])
+  const [users, setUsers] = useState([])
+  const [applications, setApplications] = useState([])
+  const [selected, setSelected] = useState(null)
+  const [editing, setEditing] = useState(null)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const [form, setForm] = useState(emptyForm)
+  const adminPages = ['Dashboard', 'Organizations', 'Opportunities', 'Users']
+  const orgPages = ['Dashboard', 'Add Opportunity', 'My Opportunities', 'Applications']
+  const pendingOrgs = organizations
+  const pendingOpps = opportunities.filter(x => x.status === 'Pending')
+  const myOpps = opportunities
+  const button = 'rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-50'
+  const pink = button + ' bg-emerald-700 hover:bg-emerald-800'
+  const green = button + ' bg-green-600 hover:bg-green-700'
+  const red = button + ' bg-red-600 hover:bg-red-700'
+  const api = (path, method, body) => request(path, session.access_token, method, body)
+  async function refresh() {
+    setLoaded(false)
+    const mapOpp = o => ({ ...o, category: titleCase(o.type), deadline: date(o.application_deadline), organization: o.organization_id, status: titleCase(o.status) })
+    if (role === 'Admin') {
+      const [orgs, opps, accounts] = await Promise.all([api('/admin/organizations/pending'), api('/admin/opportunities/pending'), api('/admin/users')])
+      setOrganizations(orgs.map(o => ({ ...o, id: o.user_id, status: titleCase(o.approval_status) })))
+      setOpportunities(opps.map(mapOpp))
+      setUsers(accounts.map(u => ({ ...u, role: titleCase(u.role), status: u.is_active ? 'Active' : 'Suspended' })))
+    } else {
+      const opps = await api('/organizations/me/opportunities')
+      const groups = await Promise.all(opps.map(async o => (await api(`/organizations/me/opportunities/${o.id}/applications`)).map(a => ({ ...a, id: a.application_id, student: a.student_name, opportunity: o.title, status: titleCase(a.status) }))))
+      setOpportunities(opps.map(mapOpp))
+      setApplications(groups.flat())
+    }
+    setLoaded(true)
+  }
+  useEffect(() => {
+    if (!session) return
+    setBusy(true)
+    refresh().catch(e => setMessage(e.message)).finally(() => setBusy(false))
+  }, [session])
+  async function login(e) {
+    e.preventDefault(); setBusy(true); setMessage('')
+    try {
+      const result = await request('/auth/login', null, 'POST', { email, password })
+      if (!['admin', 'organization'].includes(result.role) || !result.access_token) throw new Error('An administrator or organization account is required.')
+      setSession(result); setPassword(''); setPage('Dashboard')
+    } catch (e) { setMessage(e.message) } finally { setBusy(false) }
+  }
+  async function logout() {
+    setBusy(true)
+    try { await api('/auth/logout', 'POST') } catch { /* Clear the local session even if the server is unavailable. */ }
+    setSession(null); setOrganizations([]); setOpportunities([]); setUsers([]); setApplications([]); setSelected(null); setEditing(null); setForm(emptyForm()); setMessage(''); setLoaded(false); setBusy(false)
+  }
+  function navigate(next) { setPage(next); setSelected(null); setMessage(''); if (next === 'Add Opportunity') { setEditing(null); setForm(emptyForm()) } }
+  async function mutate(path, method, body, success, after) {
+    setBusy(true); setMessage('')
+    try { await api(path, method, body); after?.(); setMessage(success); try { await refresh() } catch (e) { setMessage(success + ' Refresh failed: ' + e.message) } }
+    catch (e) { setMessage(e.message) } finally { setBusy(false) }
+  }
+  function review(kind, id, status) {
+    const reason = status === 'Rejected' ? window.prompt('Enter rejection reason (required, max 255 characters):') : null
+    if (status === 'Rejected' && (!reason?.trim() || reason.length > 255)) return
+    mutate(`/admin/${kind}/${id}/review`, 'PATCH', { decision: status.toLowerCase(), rejection_reason: reason }, 'Review completed.', () => setSelected(null))
+  }
+  const updateOrg = (id, status) => review('organizations', id, status)
+  const updateOpp = (id, status) => review('opportunities', id, status)
+  function saveOpportunity(e) {
+    e.preventDefault()
+    const body = { title: form.title.trim(), description: form.description.trim(), type: form.category, application_deadline: form.deadline ? form.deadline + 'T23:59:59' : null, city: form.city || null, start_date: form.start_date || null, end_date: form.end_date || null, is_online: form.is_online || false, requires_application: form.requires_application ?? true, max_team_size: form.max_team_size || null }
+    if (!body.title || !body.description) { setMessage('Please complete all required fields.'); return }
+    mutate(editing === null ? '/organizations/opportunities' : `/organizations/me/opportunities/${editing}`, editing === null ? 'POST' : 'PUT', body, 'Opportunity submitted for admin review.', () => { setEditing(null); setForm(emptyForm()); setPage('My Opportunities') })
+  }
+  function startEdit(item) {
+    if (!window.confirm('The API does not return online, application requirement or team size settings. Saving will use their default values. Continue?')) return
+    setEditing(item.id); setForm({ ...item, category: item.type, deadline: item.deadline }); setPage('Add Opportunity'); setMessage('')
+  }
+  function deleteOpportunity(id) { if (window.confirm('Delete this opportunity?')) mutate(`/organizations/me/opportunities/${id}`, 'DELETE', null, 'Opportunity deleted.') }
+  function updateUser(id, status) { mutate(`/admin/users/${id}/status`, 'PATCH', { is_active: status === 'Active' }, 'User account updated.') }
+  function updateApplication(id, status) { mutate(`/organizations/me/applications/${id}/status`, 'PATCH', { status: status.toLowerCase().replaceAll(' ', '_') }, 'Application status updated.') }
+
+  function Table({ headers, children }) {
+    return (
+      <div className="mt-5 overflow-x-auto rounded-xl bg-white shadow-sm">
+        <table className="w-full min-w-[650px] text-left text-sm">
+          <thead className="bg-emerald-50">
+            <tr>
+              {headers.map(h => <th key={h} className="p-4">{h}</th>)}
+            </tr>
+          </thead>
+          <tbody>{children}</tbody>
+        </table>
+      </div>
+    )
+  }
+
+  function Status({ value }) {
+    const colors = {
+      Pending: 'bg-yellow-100 text-yellow-700',
+      Approved: 'bg-green-100 text-green-700',
+      Rejected: 'bg-red-100 text-red-700',
+      Active: 'bg-green-100 text-green-700',
+      Suspended: 'bg-red-100 text-red-700',
+      Accepted: 'bg-green-100 text-green-700'
+    }
+
+    return (
+      <span className={`rounded-full px-3 py-1 text-xs ${colors[value] || 'bg-gray-100'}`}>
+        {value}
+      </span>
+    )
+  }
+
+  function Stat({ label, value }) {
+    return (
+      <div className="rounded-xl bg-white p-6 shadow-sm">
+        <p className="text-sm text-gray-500">{label}</p>
+        <p className="mt-3 text-3xl font-bold text-emerald-700">{value}</p>
+      </div>
+    )
+  }
+
+  if (!session) return (
+    <div className="min-h-screen bg-slate-100 flex items-center justify-center p-5">
+      <form onSubmit={login} className="w-full max-w-md rounded-2xl bg-white p-8 shadow-sm">
+        <h1 className="text-3xl font-bold text-emerald-800">Bloom</h1>
+        <p className="mt-2 mb-6 text-slate-500">Administrator & Organization Portal</p>
+        {message && <p role="alert" className="mb-4 text-red-700">{message}</p>}
+        <label className="block mb-2">Email</label><input type="email" required value={email} onChange={e => setEmail(e.target.value)} className="w-full border rounded-lg p-3 mb-4" />
+        <label className="block mb-2">Password</label><input type="password" required value={password} onChange={e => setPassword(e.target.value)} className="w-full border rounded-lg p-3 mb-5" />
+        <button disabled={busy} className={pink + ' w-full'}>{busy ? 'Signing in...' : 'Sign in'}</button>
+      </form>
+    </div>
+  )
+
+  return (
+    <div className="min-h-screen bg-slate-100 md:flex">
+      <aside className="bg-white border-r border-slate-200 p-6 shadow-sm md:min-h-screen md:w-64">
+        <h1 className="text-3xl font-bold text-emerald-700">Bloom</h1>
+        <p className="mt-1 text-sm text-gray-500">Student Opportunities Platform</p>
+
+        <p className="mt-8 text-sm break-all text-slate-600">{session.email}</p>
+        <button disabled={busy} onClick={logout} className="mt-3 text-sm text-emerald-800 underline">Sign out</button>
+
+        <p className="mb-3 mt-8 text-xs font-semibold uppercase text-gray-400">
+          {role} Panel
+        </p>
+
+        {(role === 'Admin' ? adminPages : orgPages).map(item => (
+          <button
+            key={item}
+            onClick={() => navigate(item)}
+            className={`mb-2 block w-full rounded-lg p-3 text-left text-sm ${
+              page === item
+                ? 'bg-emerald-100 font-semibold text-emerald-700'
+                : 'text-gray-600 hover:bg-gray-100'
+            }`}
+          >
+            {item}
+          </button>
+        ))}
+      </aside>
+
+      <main className="min-w-0 flex-1 p-5 md:p-10">
+        <div className="mb-7">
+          <h1 className="text-3xl font-bold text-gray-800">{page}</h1>
+          <p className="mt-2 text-gray-500">
+            {role === 'Admin'
+              ? 'Bloom Administrator Dashboard'
+              : 'Bloom Organization Dashboard'}
+          </p>
+        </div>
+
+        {busy && <p className="mb-4 text-slate-500">Loading...</p>}
+        {!loaded && !busy && <button disabled={busy} className={pink} onClick={() => { setBusy(true); refresh().catch(e => setMessage(e.message)).finally(() => setBusy(false)) }}>Retry loading</button>}
+        {message && (
+          <div className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-800">
+            {message}
+          </div>
+        )}
+
+        {loaded && role === 'Admin' && page === 'Dashboard' && (
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <Stat label="Pending Organizations" value={pendingOrgs.length} />
+            <Stat label="Pending Opportunities" value={pendingOpps.length} />
+            <Stat label="Total Users" value={users.length} />
+          </div>
+        )}
+
+        {loaded && role === 'Admin' && page === 'Organizations' && (
+          <>
+            <Stat label="Pending Registrations" value={pendingOrgs.length} />
+
+            <Table headers={['Organization', 'City', 'Status', 'Action']}>
+              {pendingOrgs.map(org => (
+                <tr key={org.id} className="border-t border-gray-100">
+                  <td className="p-4">{org.name}</td>
+                  <td className="p-4">{org.city || "—"}</td>
+                  <td className="p-4"><Status value={org.status} /></td>
+                  <td className="p-4">
+                    <button disabled={busy} className={pink} onClick={() => setSelected(org)}>
+                      Review
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </Table>
+
+            {pendingOrgs.length === 0 && <p className="mt-4 text-gray-500">No pending registrations.</p>}
+
+            {selected && (
+              <div className="mt-6 rounded-xl bg-white p-6 shadow-sm">
+                <h2 className="text-xl font-bold">Organization Details</h2>
+                <p className="mt-4">Name: {selected.name}</p>
+                <p className="mt-2">Website: {selected.website || "—"}</p>
+                <p className="mt-2">City: {selected.city || "—"}</p><p className="mt-2">Description: {selected.description}</p>
+                <div className="mt-5 flex flex-wrap gap-3">
+                  <button disabled={busy} className={green} onClick={() => updateOrg(selected.id, 'Approved')}>Approve</button>
+                  <button disabled={busy} className={red} onClick={() => updateOrg(selected.id, 'Rejected')}>Reject</button>
+                  <button disabled={busy} className="rounded-lg bg-gray-200 px-4 py-2" onClick={() => setSelected(null)}>Cancel</button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {loaded && role === 'Admin' && page === 'Opportunities' && (
+          <>
+            <Stat label="Pending Opportunities" value={pendingOpps.length} />
+
+            <Table headers={['Opportunity', 'Organization', 'Status', 'Action']}>
+              {pendingOpps.map(opp => (
+                <tr key={opp.id} className="border-t border-gray-100">
+                  <td className="p-4">{opp.title}</td>
+                  <td className="p-4">{opp.organization}</td>
+                  <td className="p-4"><Status value={opp.status} /></td>
+                  <td className="p-4">
+                    <button disabled={busy} className={pink} onClick={() => setSelected(opp)}>Review</button>
+                  </td>
+                </tr>
+              ))}
+            </Table>
+
+            {pendingOpps.length === 0 && <p className="mt-4 text-gray-500">No pending opportunities.</p>}
+
+            {selected && (
+              <div className="mt-6 rounded-xl bg-white p-6 shadow-sm">
+                <h2 className="text-xl font-bold">Opportunity Details</h2>
+                <p className="mt-4">Title: {selected.title}</p>
+                <p className="mt-2">Organization: {selected.organization}</p>
+                <p className="mt-2">Category: {selected.category}</p>
+                <p className="mt-2">Description: {selected.description}</p>
+                <p className="mt-2">Deadline: {selected.deadline}</p>
+                <div className="mt-5 flex flex-wrap gap-3">
+                  <button disabled={busy} className={green} onClick={() => updateOpp(selected.id, 'Approved')}>Approve</button>
+                  <button disabled={busy} className={red} onClick={() => updateOpp(selected.id, 'Rejected')}>Reject</button>
+                  <button disabled={busy} className="rounded-lg bg-gray-200 px-4 py-2" onClick={() => setSelected(null)}>Cancel</button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {loaded && role === 'Admin' && page === 'Users' && (
+          <Table headers={['ID', 'Email', 'Role', 'Status', 'Action']}>
+            {users.map(user => (
+              <tr key={user.id} className="border-t border-gray-100">
+                <td className="p-4">{user.id}</td>
+                <td className="p-4">{user.email}</td>
+                <td className="p-4">{user.role}</td>
+                <td className="p-4"><Status value={user.status} /></td>
+                <td className="p-4">
+                  <button
+                    disabled={busy || (user.id === session.user_id && user.is_active)}
+                    className={user.status === 'Active' ? red : green}
+                    onClick={() => updateUser(user.id, user.status === 'Active' ? 'Suspended' : 'Active')}
+                  >
+                    {user.status === 'Active' ? 'Suspend' : 'Activate'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+
+        {loaded && role === 'Organization' && page === 'Dashboard' && (
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <Stat label="My Opportunities" value={myOpps.length} />
+            <Stat label="Approved Opportunities" value={myOpps.filter(x => x.status === 'Approved').length} />
+            <Stat label="Applications" value={applications.filter(a => myOpps.some(o => o.title === a.opportunity)).length} />
+          </div>
+        )}
+
+        {loaded && role === 'Organization' && page === 'Add Opportunity' && (
+          <form onSubmit={saveOpportunity} className="max-w-2xl rounded-xl bg-white p-6 shadow-sm">
+            <h2 className="mb-6 text-xl font-bold">
+              {editing !== null ? 'Edit Opportunity' : 'Create New Opportunity'}
+            </h2>
+
+            <label className="mb-2 block font-medium">Opportunity Title</label>
+            <input
+              value={form.title}
+              onChange={e => setForm({ ...form, title: e.target.value })}
+              className="mb-5 w-full rounded-lg border border-gray-200 p-3"
+              placeholder="Enter opportunity title"
+              required
+            />
+
+            <label className="mb-2 block font-medium">Category</label>
+            <select
+              value={form.category}
+              onChange={e => setForm({ ...form, category: e.target.value })}
+              className="mb-5 w-full rounded-lg border border-gray-200 p-3"
+            >
+              {['hackathon', 'internship', 'coop', 'volunteer', 'workshop', 'seminar'].map(type => <option key={type} value={type}>{titleCase(type)}</option>)}
+            </select>
+
+            <label className="mb-2 block font-medium">Description</label>
+            <textarea
+              value={form.description}
+              onChange={e => setForm({ ...form, description: e.target.value })}
+              className="mb-5 w-full rounded-lg border border-gray-200 p-3"
+              rows="4"
+              placeholder="Describe the opportunity"
+              required
+            />
+
+            <label className="mb-2 block font-medium">Application Deadline</label>
+            <input
+              type="date"
+              lang="en-US"
+        
+              value={form.deadline}
+              onChange={e => setForm({ ...form, deadline: e.target.value })}
+              className="mb-6 w-full rounded-lg border border-gray-200 p-3"
+              required
+            />
+
+            <button disabled={busy} type="submit" className={pink}>
+              {editing !== null ? 'Save Changes' : 'Submit Opportunity'}
+            </button>
+          </form>
+        )}
+
+        {loaded && role === 'Organization' && page === 'My Opportunities' && (
+          <>
+            <button
+              disabled={busy}
+              className={pink}
+              onClick={() => {
+                setEditing(null)
+                setForm(emptyForm())
+                navigate('Add Opportunity')
+              }}
+            >
+              + Add Opportunity
+            </button>
+
+            <Table headers={['Title', 'Category', 'Deadline', 'Status', 'Actions']}>
+              {myOpps.map(opp => (
+                <tr key={opp.id} className="border-t border-gray-100">
+                  <td className="p-4">{opp.title}</td>
+                  <td className="p-4">{opp.category}</td>
+                  <td className="p-4">{opp.deadline}</td>
+                  <td className="p-4"><Status value={opp.status} /></td>
+                  <td className="p-4">
+                    <div className="flex gap-2">
+                      <button disabled={busy} className={pink} onClick={() => startEdit(opp)}>Edit</button>
+                      <button disabled={busy} className={red} onClick={() => deleteOpportunity(opp.id)}>Delete</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </Table>
+
+            {myOpps.length === 0 && <p className="mt-4 text-gray-500">No opportunities yet.</p>}
+          </>
+        )}
+
+        {loaded && role === 'Organization' && page === 'Applications' && (
+          <>
+            <Table headers={['Student', 'Opportunity', 'Status', 'Action']}>
+              {applications
+                .filter(a => myOpps.some(o => o.title === a.opportunity))
+                .map(app => (
+                  <tr key={app.id} className="border-t border-gray-100">
+                    <td className="p-4">{app.student}</td>
+                    <td className="p-4">{app.opportunity}</td>
+                    <td className="p-4"><Status value={app.status} /></td>
+                    <td className="p-4">
+                      {['Submitted', 'Under Review'].includes(app.status) ? (
+                        <div className="flex gap-2">
+                          <button disabled={busy} className={green} onClick={() => updateApplication(app.id, 'Accepted')}>Accept</button>
+                          <button disabled={busy} className={red} onClick={() => updateApplication(app.id, 'Rejected')}>Reject</button>
+                        </div>
+                      ) : 'Reviewed'}
+                    </td>
+                  </tr>
+                ))}
+            </Table>
+          </>
+        )}
+
+        <p className="mt-8 text-xs text-gray-400">
+          Bloom • Connected to the project API.
+        </p>
+      </main>
+    </div>
+  )
+}
+
+export default App

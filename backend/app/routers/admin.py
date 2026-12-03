@@ -12,8 +12,8 @@ from ..models import (
     OrganizationProfile,
     ReviewStatus,
     User,
+    UserRole,
 )
-
 router = APIRouter(
     prefix="/admin",
     tags=["Admin"]
@@ -22,17 +22,11 @@ router = APIRouter(
 
 # ---------- Authentication dependency ----------
 
-def get_current_admin():
-    """
-    Temporary secure placeholder.
 
-    Replace this with Weam's authenticated
-    admin dependency when available.
-    """
-    raise HTTPException(
-        status_code=503,
-        detail="Admin authentication is not ready"
-    )
+from .auth import require_roles
+
+get_current_admin = require_roles(UserRole.admin)
+
 
 
 # ---------- View pending organizations ----------
