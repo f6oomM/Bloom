@@ -1,5 +1,16 @@
 import { useEffect, useState } from 'react'
 
+import StudentNavbar from './components/student/StudentNavbar'
+import AuthPage from './pages/student/AuthPage'
+import OpportunitiesPage from './pages/student/OpportunitiesPage'
+import OpportunityDetailsPage from './pages/student/OpportunityDetailsPage'
+import MyApplicationsPage from './pages/student/MyApplicationsPage'
+import CalendarPage from './pages/student/CalendarPage'
+import TeamsPage from './pages/student/TeamsPage'
+import NotificationsPage from './pages/student/NotificationsPage'
+import StudentProfile from './pages/student/StudentProfile'
+import { clearAuthSession, getAccountData, getStoredUser, saveAccountData } from './services/api'
+
 const API = import.meta.env.VITE_API_URL || '/api'
 const titleCase = value => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())
 const emptyForm = () => ({ title: '', category: 'internship', description: '', deadline: '' })
@@ -26,6 +37,31 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [form, setForm] = useState(emptyForm)
+
+  const [portalMode, setPortalMode] = useState('student') // 'student' | 'staff' | 'auth'
+  const [studentUser, setStudentUser] = useState(() => {
+    const saved = getStoredUser()
+    return saved?.role === 'student' ? saved : null
+  })
+  const [studentTab, setStudentTab] = useState('opportunities')
+  const [selectedStudentOpp, setSelectedStudentOpp] = useState(null)
+  const [studentDisplayName, setStudentDisplayName] = useState(() => {
+    const saved = getStoredUser()
+    if (saved?.role !== 'student') return 'Guest'
+    const savedProfile = getAccountData(saved)?.profile
+    return savedProfile?.full_name || saved.full_name || saved.email || 'Student'
+  })
+  const [unreadNotifs, setUnreadNotifs] = useState(0)
+  const [authPromptAction, setAuthPromptAction] = useState('')
+
+  const isStudentGuest = !studentUser
+
+  const requireStudentAuth = (actionLabel = 'continue') => {
+    if (studentUser) return true
+    setAuthPromptAction(actionLabel)
+    return false
+  }
+
   const adminPages = ['Dashboard', 'Organizations', 'Opportunities', 'Users']
   const orgPages = ['Dashboard', 'Add Opportunity', 'My Opportunities', 'Applications']
   const pendingOrgs = organizations
@@ -138,6 +174,161 @@ function App() {
     )
   }
 
+  if (portalMode === 'auth') {
+    return (
+      <AuthPage
+        onAuthSuccess={(authData) => {
+          if (authData.role === 'student') {
+            const savedProfile = getAccountData(authData)?.profile
+            setStudentUser(authData)
+            setStudentDisplayName(
+              savedProfile?.full_name || authData.full_name || authData.email || 'Student'
+            )
+            setPortalMode('student')
+            setStudentTab('opportunities')
+          } else {
+            setSession(authData)
+            setPortalMode('staff')
+            setPage('Dashboard')
+          }
+        }}
+        onBrowseOpportunities={() => {
+          setPortalMode('student')
+          setStudentTab('opportunities')
+        }}
+      />
+    )
+  }
+
+  if (portalMode === 'student') {
+    const protectedTabs = ['applications', 'calendar', 'teams', 'notifications', 'profile']
+
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900">
+        <StudentNavbar
+          activeTab={studentTab}
+          isGuest={isStudentGuest}
+          onNavigate={(tab) => {
+            if (protectedTabs.includes(tab) && !requireStudentAuth(`view ${tab}`)) {
+              return
+            }
+            setSelectedStudentOpp(null)
+            setStudentTab(tab)
+          }}
+          onOpenAuth={() => setPortalMode('auth')}
+          studentName={studentDisplayName}
+          unreadCount={studentUser ? unreadNotifs : 0}
+          onLogout={() => {
+            clearAuthSession()
+            setStudentUser(null)
+            setStudentDisplayName('Guest')
+            setSelectedStudentOpp(null)
+            setStudentTab('opportunities')
+          }}
+        />
+
+        {studentTab === 'opportunities' && !selectedStudentOpp && (
+          <OpportunitiesPage
+            isGuest={isStudentGuest}
+            onRequireAuth={requireStudentAuth}
+            onSelectOpportunity={(opp) => setSelectedStudentOpp(opp)}
+          />
+        )}
+
+        {studentTab === 'opportunities' && selectedStudentOpp && (
+          <OpportunityDetailsPage
+            opportunity={selectedStudentOpp}
+            isGuest={isStudentGuest}
+            onRequireAuth={requireStudentAuth}
+            onBack={() => setSelectedStudentOpp(null)}
+            onFindTeam={(opp) => {
+              if (!requireStudentAuth('find or create a team')) return
+              setSelectedStudentOpp(opp)
+              setStudentTab('teams')
+            }}
+          />
+        )}
+
+        {studentTab === 'applications' && studentUser && (
+          <MyApplicationsPage
+            onViewOpportunity={(opp) => {
+              setSelectedStudentOpp(opp)
+              setStudentTab('opportunities')
+            }}
+          />
+        )}
+
+        {studentTab === 'calendar' && studentUser && <CalendarPage />}
+
+        {studentTab === 'teams' && studentUser && (
+          <TeamsPage
+            initialOpportunity={selectedStudentOpp}
+            isGuest={isStudentGuest}
+            onRequireAuth={requireStudentAuth}
+          />
+        )}
+
+        {studentTab === 'notifications' && studentUser && (
+          <NotificationsPage onUnreadChange={setUnreadNotifs} />
+        )}
+
+        {studentTab === 'profile' && studentUser && (
+          <StudentProfile
+            studentUser={studentUser}
+            onProfileUpdated={(name) => {
+              const nextName = name || 'Student'
+              setStudentDisplayName(nextName)
+              const currentUser = getStoredUser()
+              if (currentUser) {
+                saveAccountData(
+                  {
+                    profile: {
+                      ...(getAccountData(currentUser)?.profile || {}),
+                      full_name: nextName,
+                    },
+                  },
+                  currentUser
+                )
+              }
+            }}
+          />
+        )}
+
+        {authPromptAction && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-lg">
+              <h2 className="text-lg font-bold text-slate-900">
+                Student account required
+              </h2>
+              <p className="mt-2 text-sm text-slate-600">
+                Log in or create a student account to {authPromptAction}. You can keep browsing public opportunities as a guest anytime.
+              </p>
+              <div className="mt-5 flex flex-wrap justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setAuthPromptAction('')}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Keep browsing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthPromptAction('')
+                    setPortalMode('auth')
+                  }}
+                  className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                >
+                  Log in / Create account
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   if (!session) return (
     <div className="min-h-screen bg-slate-100 flex items-center justify-center p-5">
       <form onSubmit={login} className="w-full max-w-md rounded-2xl bg-white p-8 shadow-sm">
@@ -147,6 +338,7 @@ function App() {
         <label className="block mb-2">Email</label><input type="email" required value={email} onChange={e => setEmail(e.target.value)} className="w-full border rounded-lg p-3 mb-4" />
         <label className="block mb-2">Password</label><input type="password" required value={password} onChange={e => setPassword(e.target.value)} className="w-full border rounded-lg p-3 mb-5" />
         <button disabled={busy} className={pink + ' w-full'}>{busy ? 'Signing in...' : 'Sign in'}</button>
+        <button type="button" onClick={() => setPortalMode('student')} className="mt-3 w-full rounded-lg border border-emerald-700 bg-white px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50 cursor-pointer" > Open Student Portal </button>
       </form>
     </div>
   )
