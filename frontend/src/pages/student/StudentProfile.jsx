@@ -60,9 +60,6 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
   useEffect(() => {
     if (isDemoToken()) return;
 
-    const currentAccount = getAccountData(activeUser);
-    if (currentAccount.profile) return;
-
     let active = true;
     apiRequest("/students/me/profile")
       .then((data) => {
@@ -79,7 +76,14 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
           looking_for_team: Boolean(data.looking_for_team),
         };
         setForm(loadedForm);
-        saveAccountData({ profile: loadedForm }, activeUser);
+        const loadedSkills = Array.isArray(data.skills) ? data.skills : [];
+        const loadedInterests = Array.isArray(data.interests) ? data.interests : [];
+        setSkills(loadedSkills);
+        setInterests(loadedInterests);
+        saveAccountData(
+          { profile: loadedForm, skills: loadedSkills, interests: loadedInterests },
+          activeUser
+        );
         if (data.full_name) onProfileUpdated?.(data.full_name);
       })
       .catch(() => {
@@ -88,7 +92,8 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
     return () => {
       active = false;
     };
-  }, [activeUser, onProfileUpdated]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeUser?.email, activeUser?.user_id]);
 
   const handleFieldChange = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -187,6 +192,14 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
       const res = await apiRequest("/students/me/profile", {
         method: "PUT",
         body: JSON.stringify(payload),
+      });
+      await apiRequest("/students/me/skills", {
+        method: "PUT",
+        body: JSON.stringify({ names: skills }),
+      });
+      await apiRequest("/students/me/interests", {
+        method: "PUT",
+        body: JSON.stringify({ names: interests }),
       });
       saveAccountData(
         {
@@ -299,12 +312,13 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
 
             <div className="sm:col-span-3">
               <label className="block text-xs font-bold text-slate-800 mb-1">
-                Year
+                Year of study
               </label>
               <input
                 type="number"
                 min={1}
                 max={10}
+                placeholder="e.g., 3"
                 value={form.year_level}
                 onChange={(e) =>
                   handleFieldChange("year_level", e.target.value)
