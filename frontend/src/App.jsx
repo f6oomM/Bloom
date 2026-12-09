@@ -13,7 +13,7 @@ import { clearAuthSession, getAccountData, getStoredUser, saveAccountData } from
 
 const API = import.meta.env.VITE_API_URL || '/api'
 const titleCase = value => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())
-const emptyForm = () => ({ title: '', category: 'internship', description: '', deadline: '' })
+const emptyForm = () => ({ title: '', category: 'internship', description: '', deadline: '', city: '', start_date: '', end_date: '', is_online: false, requires_application: true, max_team_size: '' })
 const date = value => value ? value.slice(0, 10) : ''
 async function request(path, token, method = 'GET', body) {
   const response = await fetch(API + path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })
@@ -31,6 +31,7 @@ function App() {
   const [opportunities, setOpportunities] = useState([])
   const [users, setUsers] = useState([])
   const [applications, setApplications] = useState([])
+  const [notifications, setNotifications] = useState([])
   const [selected, setSelected] = useState(null)
   const [editing, setEditing] = useState(null)
   const [message, setMessage] = useState('')
@@ -63,7 +64,7 @@ function App() {
   }
 
   const adminPages = ['Dashboard', 'Organizations', 'Opportunities', 'Users']
-  const orgPages = ['Dashboard', 'Add Opportunity', 'My Opportunities', 'Applications']
+  const orgPages = ['Dashboard', 'Add Opportunity', 'My Opportunities', 'Applications', 'Notifications']
   const pendingOrgs = organizations
   const pendingOpps = opportunities.filter(x => x.status === 'Pending')
   const myOpps = opportunities
@@ -85,6 +86,7 @@ function App() {
       const groups = await Promise.all(opps.map(async o => (await api(`/organizations/me/opportunities/${o.id}/applications`)).map(a => ({ ...a, id: a.application_id, student: a.student_name, opportunity: o.title, status: titleCase(a.status) }))))
       setOpportunities(opps.map(mapOpp))
       setApplications(groups.flat())
+      setNotifications(await api('/organizations/me/notifications'))
     }
     setLoaded(true)
   }
@@ -121,13 +123,16 @@ function App() {
   const updateOpp = (id, status) => review('opportunities', id, status)
   function saveOpportunity(e) {
     e.preventDefault()
-    const body = { title: form.title.trim(), description: form.description.trim(), type: form.category, application_deadline: form.deadline ? form.deadline + 'T23:59:59' : null, city: form.city || null, start_date: form.start_date || null, end_date: form.end_date || null, is_online: form.is_online || false, requires_application: form.requires_application ?? true, max_team_size: form.max_team_size || null }
+    const body = { title: form.title.trim(), description: form.description.trim(), type: form.category, application_deadline: form.deadline ? form.deadline + 'T23:59:59' : null, city: form.city || null, start_date: form.start_date ? form.start_date + 'T00:00:00' : null, end_date: form.end_date ? form.end_date + 'T23:59:59' : null, is_online: form.is_online || false, requires_application: form.requires_application ?? true, max_team_size: form.max_team_size ? Number(form.max_team_size) : null }
     if (!body.title || !body.description) { setMessage('Please complete all required fields.'); return }
+    if (body.start_date && body.end_date && body.end_date < body.start_date) { setMessage('End date cannot be before the start date.'); return }
+    if (body.start_date && body.application_deadline && body.application_deadline > body.start_date) { setMessage('The application deadline must be on or before the start date.'); return }
     mutate(editing === null ? '/organizations/opportunities' : `/organizations/me/opportunities/${editing}`, editing === null ? 'POST' : 'PUT', body, 'Opportunity submitted for admin review.', () => { setEditing(null); setForm(emptyForm()); setPage('My Opportunities') })
   }
   function startEdit(item) {
-    if (!window.confirm('The API does not return online, application requirement or team size settings. Saving will use their default values. Continue?')) return
-    setEditing(item.id); setForm({ ...item, category: item.type, deadline: item.deadline }); setPage('Add Opportunity'); setMessage('')
+    setEditing(item.id)
+    setForm({ ...emptyForm(), title: item.title, description: item.description, category: item.type, deadline: date(item.application_deadline), city: item.city || '', start_date: date(item.start_date), end_date: date(item.end_date), is_online: !!item.is_online, requires_application: item.requires_application ?? true, max_team_size: item.max_team_size ?? '' })
+    setPage('Add Opportunity'); setMessage('')
   }
   function deleteOpportunity(id) { if (window.confirm('Delete this opportunity?')) mutate(`/organizations/me/opportunities/${id}`, 'DELETE', null, 'Opportunity deleted.') }
   function updateUser(id, status) { mutate(`/admin/users/${id}/status`, 'PATCH', { is_active: status === 'Active' }, 'User account updated.') }
@@ -542,14 +547,88 @@ function App() {
         
               value={form.deadline}
               onChange={e => setForm({ ...form, deadline: e.target.value })}
-              className="mb-6 w-full rounded-lg border border-gray-200 p-3"
+              className="mb-5 w-full rounded-lg border border-gray-200 p-3"
               required
+            />
+
+            <label className="mb-2 block font-medium">City</label>
+            <input
+              value={form.city}
+              onChange={e => setForm({ ...form, city: e.target.value })}
+              className="mb-5 w-full rounded-lg border border-gray-200 p-3"
+              placeholder="e.g., Dammam (leave empty if online)"
+              maxLength={100}
+            />
+
+            <div className="mb-5 grid grid-cols-2 gap-4">
+              <div>
+                <label className="mb-2 block font-medium">Start Date</label>
+                <input
+                  type="date"
+                  lang="en-US"
+                  value={form.start_date}
+                  onChange={e => setForm({ ...form, start_date: e.target.value })}
+                  className="w-full rounded-lg border border-gray-200 p-3"
+                />
+              </div>
+              <div>
+                <label className="mb-2 block font-medium">End Date</label>
+                <input
+                  type="date"
+                  lang="en-US"
+                  value={form.end_date}
+                  min={form.start_date || undefined}
+                  onChange={e => setForm({ ...form, end_date: e.target.value })}
+                  className="w-full rounded-lg border border-gray-200 p-3"
+                />
+              </div>
+            </div>
+
+            <label className="mb-3 flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={form.is_online}
+                onChange={e => setForm({ ...form, is_online: e.target.checked })}
+              />
+              This is an online opportunity
+            </label>
+
+            <label className="mb-5 flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={form.requires_application}
+                onChange={e => setForm({ ...form, requires_application: e.target.checked })}
+              />
+              Students must apply
+            </label>
+
+            <label className="mb-2 block font-medium">Max Team Size (optional)</label>
+            <input
+              type="number"
+              min="1"
+              max="100"
+              value={form.max_team_size}
+              onChange={e => setForm({ ...form, max_team_size: e.target.value })}
+              className="mb-6 w-full rounded-lg border border-gray-200 p-3"
+              placeholder="Leave empty if not a team event"
             />
 
             <button disabled={busy} type="submit" className={pink}>
               {editing !== null ? 'Save Changes' : 'Submit Opportunity'}
             </button>
           </form>
+        )}
+
+        {loaded && role === 'Organization' && page === 'Notifications' && (
+          <div className="max-w-2xl space-y-3">
+            {notifications.length === 0 && <p className="rounded-xl bg-white p-6 text-gray-500 shadow-sm">No notifications yet.</p>}
+            {notifications.map(n => (
+              <div key={n.notification_id} className="rounded-xl bg-white p-4 shadow-sm">
+                <p>{n.message}</p>
+                <p className="mt-1 text-xs text-gray-400">{date(n.created_at)}</p>
+              </div>
+            ))}
+          </div>
         )}
 
         {loaded && role === 'Organization' && page === 'My Opportunities' && (

@@ -172,6 +172,9 @@ def list_my_opportunities(
             "start_date": opportunity.start_date,
             "end_date": opportunity.end_date,
             "application_deadline": opportunity.application_deadline,
+            "is_online": opportunity.is_online,
+            "requires_application": opportunity.requires_application,
+            "max_team_size": opportunity.max_team_size,
             "status": opportunity.status,
             "rejection_reason": opportunity.rejection_reason
         }
