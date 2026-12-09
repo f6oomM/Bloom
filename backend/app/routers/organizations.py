@@ -450,3 +450,71 @@ def get_my_notifications(
         }
         for n in notifications
     ]
+
+
+# --------------------------------------------------
+# Organization profile (view and edit)
+# --------------------------------------------------
+
+class OrganizationProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=150)
+    description: str | None = None
+    website: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=100)
+    logo_url: str | None = Field(default=None, max_length=255)
+
+
+def _profile_json(org):
+    return {
+        "user_id": org.user_id,
+        "name": org.name,
+        "description": org.description,
+        "website": org.website,
+        "city": org.city,
+        "logo_url": org.logo_url,
+        "approval_status": org.approval_status,
+    }
+
+
+@router.get("/me/profile")
+def get_my_organization_profile(
+    current_user: User = Depends(get_current_organization),
+    db: Session = Depends(get_db)
+):
+    org = db.get(OrganizationProfile, current_user.id)
+
+    if org is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Organization profile not found"
+        )
+
+    return _profile_json(org)
+
+
+@router.put("/me/profile")
+def update_my_organization_profile(
+    data: OrganizationProfileUpdate,
+    current_user: User = Depends(get_current_organization),
+    db: Session = Depends(get_db)
+):
+    org = db.get(OrganizationProfile, current_user.id)
+
+    if org is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Organization profile not found"
+        )
+
+    for field, value in data.model_dump(exclude_unset=True).items():
+        if field == "name" and value is None:
+            continue
+        setattr(org, field, value)
+
+    db.commit()
+    db.refresh(org)
+
+    return {
+        "message": "Organization profile updated successfully",
+        **_profile_json(org)
+    }
