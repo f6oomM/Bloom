@@ -25,6 +25,10 @@ PASSWORD = "Demo@1234"
 @pytest.fixture(autouse=True)
 def fresh_database():
     """Empty tables before every test."""
+    from app.routers import auth as auth_module
+
+    auth_module.LOGIN_FAILURES.clear()
+    auth_module.REVOKED_TOKENS.clear()
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     yield
