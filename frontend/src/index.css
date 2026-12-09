@@ -1,1 +1,81 @@
 @import "tailwindcss";
+
+/*
+  Bloom theme: deep violet, soft sage and dusty rose on a clean light background.
+  The pages use Tailwind's slate / gray / emerald colour names, so changing the
+  values here re-colours every page (student, organization and admin) at once.
+  Green (approve / success) and red (reject / error) are left alone on purpose.
+*/
+@theme {
+  /* neutrals: cool white -> violet-grey -> deep indigo */
+  --color-slate-50: rgb(248 247 252 / 0.6);
+  --color-slate-100: #f0eef8;
+  --color-slate-200: #e4e0f1;
+  --color-slate-300: #cfc9e3;
+  --color-slate-400: #a39cc2;
+  --color-slate-500: #6f6a92;
+  --color-slate-600: #544f77;
+  --color-slate-700: #3c385e;
+  --color-slate-800: #2a2745;
+  --color-slate-900: #1b1930;
+  --color-slate-950: #121122;
+
+  --color-gray-50: rgb(248 247 252 / 0.6);
+  --color-gray-100: #f0eef8;
+  --color-gray-200: #e6e2f1;
+  --color-gray-300: #d3cee4;
+  --color-gray-400: #a39cc2;
+  --color-gray-500: #6f6a92;
+  --color-gray-600: #544f77;
+  --color-gray-800: #2a2745;
+
+  /* main accent (buttons on organization and admin dashboards): deep violet */
+  --color-emerald-50: #f4f0fb;
+  --color-emerald-100: #e5dcf5;
+  --color-emerald-600: #7650b8;
+  --color-emerald-700: #6540a6;
+  --color-emerald-800: #51318a;
+
+  /* slightly softer corners */
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+}
+
+body {
+  min-height: 100vh;
+  background: linear-gradient(160deg, #faf8fd 0%, #f1edf8 100%) fixed;
+  color: #1b1930;
+}
+
+/* Thin botanical line drawings in the bottom corners. Faint, behind the content. */
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  bottom: 0;
+  width: 330px;
+  height: 240px;
+  pointer-events: none;
+  z-index: -1;
+  opacity: 1;
+  background-repeat: no-repeat;
+  background-size: contain;
+}
+body::before {
+  left: 8px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 160 190%22%3E%3Cpath d=%22M52 188 C58 130 76 80 112 40%22 fill=%22none%22 stroke=%22%238fa593%22 stroke-width=%222%22 stroke-linecap=%22round%22/%3E%3Cpath d=%22M60 150 q10 -14 20 0 q-10 14 -20 0z%22 fill=%22none%22 stroke=%22%238fa593%22 stroke-width=%221.6%22 transform=%22rotate%28-50 60 150%29%22/%3E%3Cpath d=%22M66 125 q11 -14 22 0 q-11 14 -22 0z%22 fill=%22none%22 stroke=%22%238fa593%22 stroke-width=%221.6%22 transform=%22rotate%2840 66 125%29%22/%3E%3Cpath d=%22M74 100 q10 -14 20 0 q-10 14 -20 0z%22 fill=%22none%22 stroke=%22%238fa593%22 stroke-width=%221.6%22 transform=%22rotate%28-45 74 100%29%22/%3E%3Cpath d=%22M84 78 q9 -14 18 0 q-9 14 -18 0z%22 fill=%22none%22 stroke=%22%238fa593%22 stroke-width=%221.6%22 transform=%22rotate%2835 84 78%29%22/%3E%3Cpath d=%22M96 58 q8 -14 16 0 q-8 14 -16 0z%22 fill=%22none%22 stroke=%22%238fa593%22 stroke-width=%221.6%22 transform=%22rotate%28-40 96 58%29%22/%3E%3Cg transform=%22translate%28116 32%29%22%3E%3Cellipse cx=%220%22 cy=%22-9%22 rx=%225%22 ry=%228%22 fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.6%22 transform=%22rotate%280%29%22/%3E%3Cellipse cx=%220%22 cy=%22-9%22 rx=%225%22 ry=%228%22 fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.6%22 transform=%22rotate%2872%29%22/%3E%3Cellipse cx=%220%22 cy=%22-9%22 rx=%225%22 ry=%228%22 fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.6%22 transform=%22rotate%28144%29%22/%3E%3Cellipse cx=%220%22 cy=%22-9%22 rx=%225%22 ry=%228%22 fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.6%22 transform=%22rotate%28216%29%22/%3E%3Cellipse cx=%220%22 cy=%22-9%22 rx=%225%22 ry=%228%22 fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.6%22 transform=%22rotate%28288%29%22/%3E%3Ccircle r=%223%22 fill=%22%23c98aa5%22/%3E%3C/g%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%22-50 -50 100 130%22%3E%3Cpath d=%22M0 30 C2 50 -2 62 0 78%22 fill=%22none%22 stroke=%22%238fa593%22 stroke-width=%222%22 stroke-linecap=%22round%22/%3E%3Cpath d=%22M0 58 q-18 -4 -22 -18 q16 -2 22 18z M1 64 q16 -6 22 -20 q-16 0 -22 20z%22 fill=%22none%22 stroke=%22%238fa593%22 stroke-width=%221.6%22/%3E%3Cg fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M-30 -4 C-38 -26 -14 -42 6 -40 C30 -38 44 -16 36 6 C28 28 2 36 -16 28 C-30 22 -32 6 -30 -4Z%22/%3E%3Cpath d=%22M-20 -2 C-24 -18 -8 -30 6 -27 C22 -24 30 -10 24 4 C18 18 0 22 -11 16 C-19 11 -21 4 -20 -2Z%22/%3E%3Cpath d=%22M-10 0 C-12 -10 -2 -17 6 -14 C15 -11 17 -2 12 5 C7 11 -3 11 -8 6%22/%3E%3Cpath d=%22M-2 -1 C-2 -6 3 -7 6 -4 C8 -1 6 3 2 3%22/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 190px 225px, 105px 136px;
+  background-position: left bottom, 150px bottom;
+}
+body::after {
+  right: 8px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 160 190%22%3E%3Cpath d=%22M52 188 C58 130 76 80 112 40%22 fill=%22none%22 stroke=%22%23a59bc4%22 stroke-width=%222%22 stroke-linecap=%22round%22/%3E%3Cpath d=%22M60 150 q10 -14 20 0 q-10 14 -20 0z%22 fill=%22none%22 stroke=%22%23a59bc4%22 stroke-width=%221.6%22 transform=%22rotate%28-50 60 150%29%22/%3E%3Cpath d=%22M66 125 q11 -14 22 0 q-11 14 -22 0z%22 fill=%22none%22 stroke=%22%23a59bc4%22 stroke-width=%221.6%22 transform=%22rotate%2840 66 125%29%22/%3E%3Cpath d=%22M74 100 q10 -14 20 0 q-10 14 -20 0z%22 fill=%22none%22 stroke=%22%23a59bc4%22 stroke-width=%221.6%22 transform=%22rotate%28-45 74 100%29%22/%3E%3Cpath d=%22M84 78 q9 -14 18 0 q-9 14 -18 0z%22 fill=%22none%22 stroke=%22%23a59bc4%22 stroke-width=%221.6%22 transform=%22rotate%2835 84 78%29%22/%3E%3Cpath d=%22M96 58 q8 -14 16 0 q-8 14 -16 0z%22 fill=%22none%22 stroke=%22%23a59bc4%22 stroke-width=%221.6%22 transform=%22rotate%28-40 96 58%29%22/%3E%3Cg transform=%22translate%28116 32%29%22%3E%3Cellipse cx=%220%22 cy=%22-9%22 rx=%225%22 ry=%228%22 fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.6%22 transform=%22rotate%280%29%22/%3E%3Cellipse cx=%220%22 cy=%22-9%22 rx=%225%22 ry=%228%22 fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.6%22 transform=%22rotate%2872%29%22/%3E%3Cellipse cx=%220%22 cy=%22-9%22 rx=%225%22 ry=%228%22 fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.6%22 transform=%22rotate%28144%29%22/%3E%3Cellipse cx=%220%22 cy=%22-9%22 rx=%225%22 ry=%228%22 fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.6%22 transform=%22rotate%28216%29%22/%3E%3Cellipse cx=%220%22 cy=%22-9%22 rx=%225%22 ry=%228%22 fill=%22none%22 stroke=%22%23c98aa5%22 stroke-width=%221.6%22 transform=%22rotate%28288%29%22/%3E%3Ccircle r=%223%22 fill=%22%23c98aa5%22/%3E%3C/g%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%22-50 -50 100 130%22%3E%3Cpath d=%22M0 30 C2 50 -2 62 0 78%22 fill=%22none%22 stroke=%22%23a59bc4%22 stroke-width=%222%22 stroke-linecap=%22round%22/%3E%3Cpath d=%22M0 58 q-18 -4 -22 -18 q16 -2 22 18z M1 64 q16 -6 22 -20 q-16 0 -22 20z%22 fill=%22none%22 stroke=%22%23a59bc4%22 stroke-width=%221.6%22/%3E%3Cg fill=%22none%22 stroke=%22%23b3a2d3%22 stroke-width=%221.8%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M-30 -4 C-38 -26 -14 -42 6 -40 C30 -38 44 -16 36 6 C28 28 2 36 -16 28 C-30 22 -32 6 -30 -4Z%22/%3E%3Cpath d=%22M-20 -2 C-24 -18 -8 -30 6 -27 C22 -24 30 -10 24 4 C18 18 0 22 -11 16 C-19 11 -21 4 -20 -2Z%22/%3E%3Cpath d=%22M-10 0 C-12 -10 -2 -17 6 -14 C15 -11 17 -2 12 5 C7 11 -3 11 -8 6%22/%3E%3Cpath d=%22M-2 -1 C-2 -6 3 -7 6 -4 C8 -1 6 3 2 3%22/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 190px 225px, 105px 136px;
+  background-position: left bottom, 150px bottom;
+  transform: scaleX(-1);
+}
+
+@media (max-width: 900px) {
+  body::before, body::after { display: none; }
+}
