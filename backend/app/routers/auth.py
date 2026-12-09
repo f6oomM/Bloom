@@ -45,6 +45,7 @@ security = HTTPBearer()
 
 class StudentRegister(BaseModel):
     full_name: str = Field(min_length=2, max_length=150)
+    university: str | None = Field(default=None, max_length=150)
     email: str = Field(max_length=255)
     password: str = Field(min_length=8, max_length=20)
 
@@ -59,6 +60,10 @@ class OrganizationRegister(BaseModel):
 class VerifyOTP(BaseModel):
     email: str
     otp: str = Field(min_length=6, max_length=6)
+
+
+class ResendOTP(BaseModel):
+    email: str
 
 
 class LoginRequest(BaseModel):
@@ -260,7 +265,8 @@ def register_student(
     )
 
     user.student_profile = models.StudentProfile(
-        full_name=data.full_name.strip()
+        full_name=data.full_name.strip(),
+        university=(data.university or "").strip() or None
     )
 
     verification = models.EmailVerification(
@@ -419,6 +425,96 @@ def verify_email(
 
 
 # --------------------------------------------------
+# Resend the email verification code
+# --------------------------------------------------
+
+RESEND_WAIT_SECONDS = 60
+
+
+@router.post("/resend-otp")
+def resend_otp(
+    data: ResendOTP,
+    db: Session = Depends(get_db)
+):
+    """Send a new code to a student who has not verified the email yet."""
+    email = data.email.strip().lower()
+
+    # The same answer is returned for every email, so this endpoint does not
+    # reveal which emails are registered.
+    answer = {
+        "message": "If this account is waiting for verification, a new code has been sent."
+    }
+
+    user = db.query(models.User).filter(
+        models.User.email == email,
+        models.User.role == models.UserRole.student,
+        models.User.is_active == False
+    ).first()
+
+    if not user:
+        return answer
+
+    # Only an account that never finished verification gets a new code.
+    # (A student deactivated by an admin has a used code, so this stops here.)
+    already_verified = db.query(models.EmailVerification).filter(
+        models.EmailVerification.user_id == user.id,
+        models.EmailVerification.is_used == True
+    ).first()
+
+    last = db.query(models.EmailVerification).filter(
+        models.EmailVerification.user_id == user.id
+    ).order_by(
+        models.EmailVerification.created_at.desc()
+    ).first()
+
+    # No verification on file at all (for example a seeded account that an
+    # administrator deactivated) also means: do not send a code.
+    if already_verified or not last:
+        return answer
+
+    if last and last.created_at > datetime.utcnow() - timedelta(
+        seconds=RESEND_WAIT_SECONDS
+    ):
+        raise HTTPException(
+            status_code=429,
+            detail="Please wait a minute before asking for another code."
+        )
+
+    otp = generate_otp()
+    user_email = user.email
+
+    try:
+        db.query(models.EmailVerification).filter(
+            models.EmailVerification.user_id == user.id,
+            models.EmailVerification.is_used == False
+        ).delete()
+
+        db.add(models.EmailVerification(
+            user_id=user.id,
+            code_hash=bcrypt.hashpw(
+                otp.encode("utf-8"),
+                bcrypt.gensalt()
+            ).decode("utf-8"),
+            expires_at=datetime.utcnow() + timedelta(
+                minutes=OTP_EXPIRE_MINUTES
+            ),
+            attempts=0,
+            is_used=False
+        ))
+        db.flush()
+
+        send_otp_email(user_email, otp)
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return answer
+
+
+# --------------------------------------------------
 # Login
 # --------------------------------------------------
 
@@ -443,9 +539,22 @@ def login(
         )
 
     if not user.is_active:
+        # A student who has not verified the email still has an unused code.
+        # Anyone else was deactivated by an administrator.
+        waiting_for_code = db.query(models.EmailVerification).filter(
+            models.EmailVerification.user_id == user.id,
+            models.EmailVerification.is_used == False
+        ).first()
+
+        if waiting_for_code:
+            raise HTTPException(
+                status_code=403,
+                detail="Please verify your email before logging in."
+            )
+
         raise HTTPException(
             status_code=403,
-            detail="Please verify your email before logging in."
+            detail="Your account has been deactivated. Please contact the administrator."
         )
 
     token = create_access_token(user)
