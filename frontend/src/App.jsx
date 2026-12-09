@@ -9,11 +9,11 @@ import CalendarPage from './pages/student/CalendarPage'
 import TeamsPage from './pages/student/TeamsPage'
 import NotificationsPage from './pages/student/NotificationsPage'
 import StudentProfile from './pages/student/StudentProfile'
-import { clearAuthSession, getAccountData, getStoredUser, saveAccountData } from './services/api'
+import { clearAuthSession, getAccountData, getStoredUser, imageSrc, saveAccountData, uploadImage } from './services/api'
 
 const API = import.meta.env.VITE_API_URL || '/api'
 const titleCase = value => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())
-const emptyForm = () => ({ title: '', category: 'internship', description: '', deadline: '', city: '', start_date: '', end_date: '', is_online: false, requires_application: true, max_team_size: '' })
+const emptyForm = () => ({ title: '', category: 'internship', description: '', deadline: '', city: '', start_date: '', end_date: '', is_online: false, requires_application: true, max_team_size: '', image_url: '' })
 const date = value => value ? value.slice(0, 10) : ''
 async function request(path, token, method = 'GET', body) {
   const response = await fetch(API + path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })
@@ -123,7 +123,7 @@ function App() {
   const updateOpp = (id, status) => review('opportunities', id, status)
   function saveOpportunity(e) {
     e.preventDefault()
-    const body = { title: form.title.trim(), description: form.description.trim(), type: form.category, application_deadline: form.deadline ? form.deadline + 'T23:59:59' : null, city: form.city || null, start_date: form.start_date ? form.start_date + 'T00:00:00' : null, end_date: form.end_date ? form.end_date + 'T23:59:59' : null, is_online: form.is_online || false, requires_application: form.requires_application ?? true, max_team_size: form.max_team_size ? Number(form.max_team_size) : null }
+    const body = { title: form.title.trim(), description: form.description.trim(), type: form.category, application_deadline: form.deadline ? form.deadline + 'T23:59:59' : null, city: form.city || null, image_url: form.image_url || null, start_date: form.start_date ? form.start_date + 'T00:00:00' : null, end_date: form.end_date ? form.end_date + 'T23:59:59' : null, is_online: form.is_online || false, requires_application: form.requires_application ?? true, max_team_size: form.max_team_size ? Number(form.max_team_size) : null }
     if (!body.title || !body.description) { setMessage('Please complete all required fields.'); return }
     if (body.start_date && body.end_date && body.end_date < body.start_date) { setMessage('End date cannot be before the start date.'); return }
     if (body.start_date && body.application_deadline && body.application_deadline > body.start_date) { setMessage('The application deadline must be on or before the start date.'); return }
@@ -131,7 +131,7 @@ function App() {
   }
   function startEdit(item) {
     setEditing(item.id)
-    setForm({ ...emptyForm(), title: item.title, description: item.description, category: item.type, deadline: date(item.application_deadline), city: item.city || '', start_date: date(item.start_date), end_date: date(item.end_date), is_online: !!item.is_online, requires_application: item.requires_application ?? true, max_team_size: item.max_team_size ?? '' })
+    setForm({ ...emptyForm(), title: item.title, description: item.description, category: item.type, deadline: date(item.application_deadline), city: item.city || '', start_date: date(item.start_date), end_date: date(item.end_date), is_online: !!item.is_online, requires_application: item.requires_application ?? true, max_team_size: item.max_team_size ?? '', image_url: item.image_url || '' })
     setPage('Add Opportunity'); setMessage('')
   }
   function deleteOpportunity(id) { if (window.confirm('Delete this opportunity?')) mutate(`/organizations/me/opportunities/${id}`, 'DELETE', null, 'Opportunity deleted.') }
@@ -550,6 +550,27 @@ function App() {
               className="mb-5 w-full rounded-lg border border-gray-200 p-3"
               required
             />
+
+            <label className="mb-2 block font-medium">Cover Picture (optional)</label>
+            {form.image_url && (
+              <img src={imageSrc(form.image_url)} alt="Cover preview" className="mb-3 h-40 w-full rounded-lg object-cover" />
+            )}
+            <div className="mb-5 flex items-center gap-3">
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={busy}
+                onChange={async e => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (!file) return
+                  try { setMessage(''); const url = await uploadImage(file, session.access_token); setForm(f => ({ ...f, image_url: url })) }
+                  catch (err) { setMessage(err.message) }
+                }}
+                className="text-sm"
+              />
+              {form.image_url && <button type="button" className="text-sm underline" onClick={() => setForm({ ...form, image_url: '' })}>Remove</button>}
+            </div>
 
             <label className="mb-2 block font-medium">City</label>
             <input

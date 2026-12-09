@@ -1,9 +1,10 @@
 import os
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routers import admin, auth, opportunities, organizations, students
+from .routers import admin, auth, opportunities, organizations, students, uploads
 
 app = FastAPI(title="Bloom API")
 
@@ -31,6 +32,10 @@ app.include_router(students.router)
 app.include_router(organizations.router)
 app.include_router(opportunities.router)
 app.include_router(admin.router)
+app.include_router(uploads.router)
+
+# Uploaded pictures are public files.
+app.mount("/uploads", StaticFiles(directory=uploads.UPLOAD_DIR), name="uploads")
 
 
 @app.get("/health")

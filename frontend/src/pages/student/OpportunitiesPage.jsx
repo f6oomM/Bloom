@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "../../services/api";
+import CoverImage from "../../components/student/CoverImage";
 
 const OPPORTUNITY_TYPES = [
   { value: "hackathon", label: "Hackathon" },
@@ -298,9 +299,7 @@ export default function OpportunitiesPage({ onSelectOpportunity }) {
                 >
                   <div>
                     {/* Cover Image Placeholder matching wireframe */}
-                    <div className="flex h-32 w-full items-center justify-center rounded-md border border-dashed border-slate-400 bg-slate-100 text-xs text-slate-500">
-                      Image
-                    </div>
+                    <CoverImage src={opp.image_url} type={opp.type} className="h-32" />
 
                     <h3 className="mt-3.5 text-sm font-bold text-slate-900 line-clamp-1">
                       {opp.title}

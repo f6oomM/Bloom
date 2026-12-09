@@ -181,3 +181,40 @@ export async function apiRequest(path, options = {}) {
 
   return data;
 }
+// ---------- Pictures ----------
+
+// Turns "/uploads/abc.jpg" (what the backend stores) into a link the browser can open.
+export function imageSrc(url) {
+  if (!url) return "";
+  if (url.startsWith("/uploads/")) return `${API_BASE}${url}`;
+  return url; // already a full link or a local preview (data:...)
+}
+
+// Sends a picture to the backend and returns its link, e.g. "/uploads/abc.jpg".
+// Pass a token when the caller keeps its own (the organization/admin app).
+export async function uploadImage(file, token = getToken()) {
+  if (!file) throw new Error("Please choose a picture.");
+  if (file.size > 2 * 1024 * 1024) {
+    throw new Error("The picture is too large. Maximum size is 2 MB.");
+  }
+  const body = new FormData();
+  body.append("file", file);
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE}/uploads/image`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body,
+    });
+  } catch {
+    throw new Error("Cannot reach the server. Please try again.");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof data.detail === "string" ? data.detail : "Upload failed. Please try again."
+    );
+  }
+  return data.url;
+}

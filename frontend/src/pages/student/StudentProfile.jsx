@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
   apiRequest,
+  imageSrc,
+  uploadImage,
   getAccountData,
   getStoredUser,
   isDemoToken,
@@ -16,6 +18,7 @@ const EMPTY_PROFILE = {
   bio: "",
   github_url: "",
   linkedin_url: "",
+  photo_url: "",
   looking_for_team: false,
 };
 
@@ -73,6 +76,7 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
           bio: data.bio || "",
           github_url: data.github_url || "",
           linkedin_url: data.linkedin_url || "",
+          photo_url: data.photo_url || "",
           looking_for_team: Boolean(data.looking_for_team),
         };
         setForm(loadedForm);
@@ -94,6 +98,37 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeUser?.email, activeUser?.user_id]);
+
+  const [photoBusy, setPhotoBusy] = useState(false);
+
+  const handlePhotoChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setFeedback({ type: "", text: "" });
+    setPhotoBusy(true);
+    try {
+      if (isDemoToken()) {
+        // Offline demo: keep a small copy in this browser only.
+        if (file.size > 500 * 1024) throw new Error("In demo mode the picture must be under 500 KB.");
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error("Could not read the picture."));
+          reader.readAsDataURL(file);
+        });
+        setForm((prev) => ({ ...prev, photo_url: dataUrl }));
+      } else {
+        const url = await uploadImage(file);
+        setForm((prev) => ({ ...prev, photo_url: url }));
+      }
+      setFeedback({ type: "success", text: "Photo selected. Click Save changes to keep it." });
+    } catch (err) {
+      setFeedback({ type: "error", text: err.message });
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
 
   const handleFieldChange = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -145,6 +180,7 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
       bio: payload.bio || "",
       github_url: payload.github_url || "",
       linkedin_url: payload.linkedin_url || "",
+      photo_url: payload.photo_url || "",
       looking_for_team: Boolean(payload.looking_for_team),
     };
     saveAccountData(
@@ -179,6 +215,7 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
       bio: form.bio.trim() || null,
       github_url: form.github_url.trim() || null,
       linkedin_url: form.linkedin_url.trim() || null,
+      photo_url: form.photo_url || null,
       looking_for_team: Boolean(form.looking_for_team),
     };
 
@@ -212,6 +249,7 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
             bio: payload.bio || "",
             github_url: payload.github_url || "",
             linkedin_url: payload.linkedin_url || "",
+            photo_url: payload.photo_url || "",
             looking_for_team: Boolean(payload.looking_for_team),
           },
           interests,
@@ -251,9 +289,37 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
       >
         {/* Left Column: Photo Circle + Looking for a team */}
         <aside className="md:col-span-3 flex flex-col items-start">
-          <div className="flex h-36 w-36 items-center justify-center rounded-full border border-dashed border-slate-400 bg-slate-100 text-xs text-slate-500">
-            Photo
-          </div>
+          {form.photo_url ? (
+            <img
+              src={imageSrc(form.photo_url)}
+              alt="Profile"
+              className="h-36 w-36 rounded-full border border-slate-300 object-cover"
+            />
+          ) : (
+            <div className="flex h-36 w-36 items-center justify-center rounded-full border border-slate-300 bg-slate-200 text-4xl font-semibold text-slate-600">
+              {(form.full_name || "?").trim().charAt(0).toUpperCase()}
+            </div>
+          )}
+
+          <label className="mt-3 inline-block cursor-pointer rounded-md border border-slate-400 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100">
+            {photoBusy ? "Uploading..." : form.photo_url ? "Change photo" : "Add photo"}
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={handlePhotoChange}
+              disabled={photoBusy}
+              className="hidden"
+            />
+          </label>
+          {form.photo_url && (
+            <button
+              type="button"
+              onClick={() => handleFieldChange("photo_url", "")}
+              className="mt-1 text-xs text-slate-500 underline cursor-pointer"
+            >
+              Remove photo
+            </button>
+          )}
 
           <label className="mt-4 flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
             <input

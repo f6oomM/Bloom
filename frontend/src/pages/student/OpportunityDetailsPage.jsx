@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import CoverImage from "../../components/student/CoverImage";
 import {
   apiRequest,
   getAccountData,
@@ -242,9 +243,7 @@ export default function OpportunityDetailsPage({
       <div className="mt-4 grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Left Main Content */}
         <section className="lg:col-span-8">
-          <div className="flex h-56 w-full items-center justify-center rounded-lg border border-dashed border-slate-400 bg-slate-100 text-sm text-slate-500">
-            Cover image
-          </div>
+          <CoverImage src={details.image_url} type={details.type} className="h-56" />
 
           <h1 className="mt-5 text-2xl font-bold text-slate-900">
             {details.title}
