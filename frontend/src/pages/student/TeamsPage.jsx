@@ -6,6 +6,7 @@ import {
   isDemoToken,
   saveAccountData,
 } from "../../services/api";
+import LeaderRequests from "../../components/student/LeaderRequests";
 
 const BROWSE_DEMO_TEAMS = [
   {
@@ -125,9 +126,10 @@ export default function TeamsPage({
     }
 
     try {
-      const [teamsRes, reqsRes] = await Promise.all([
+      const [teamsRes, reqsRes, browseRes] = await Promise.all([
         apiRequest("/students/teams"),
         apiRequest("/students/teams/join-requests"),
+        apiRequest("/students/teams/browse"),
       ]);
       const mergedMine =
         Array.isArray(teamsRes) && teamsRes.length > 0
@@ -137,16 +139,12 @@ export default function TeamsPage({
         Array.isArray(reqsRes) && reqsRes.length > 0
           ? reqsRes
           : current.joinRequests || [];
+      // The server is the truth: real teams only, no demo teams.
+      const realBrowse = Array.isArray(browseRes) ? browseRes : [];
       setMyTeams(mergedMine);
       setJoinRequests(mergedReqs);
-      if (current.browseTeams) {
-        setBrowseTeams(current.browseTeams);
-      }
-      persistTeamsState(
-        current.browseTeams || BROWSE_DEMO_TEAMS,
-        mergedMine,
-        mergedReqs
-      );
+      setBrowseTeams(realBrowse);
+      persistTeamsState(realBrowse, mergedMine, mergedReqs);
     } catch {
       setBrowseTeams(current.browseTeams || BROWSE_DEMO_TEAMS);
       setMyTeams(current.myTeams || []);
@@ -481,6 +479,12 @@ export default function TeamsPage({
       {/* Sub-tab 1: Browse Teams */}
       {activeSubTab === "browse" && (
         <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-3">
+          {browseTeams.length === 0 && (
+            <div className="rounded-xl border border-slate-300 bg-white p-8 text-center text-sm text-slate-500 md:col-span-3">
+              No open teams yet. Be the first: click{" "}
+              <span className="font-semibold text-slate-800">+ Create team</span>.
+            </div>
+          )}
           {browseTeams.map((team) => {
             const count = team.member_count ?? 1;
             const isFull = count >= team.max_members;
@@ -561,6 +565,14 @@ export default function TeamsPage({
                     <p className="mt-3 text-sm text-slate-700">
                       {team.description}
                     </p>
+                  )}
+                  {team.member_count != null && (
+                    <p className="mt-2 text-xs text-slate-600">
+                      {team.member_count} of {team.max_members} members
+                    </p>
+                  )}
+                  {team.role === "leader" && !isDemoToken() && (
+                    <LeaderRequests teamId={team.team_id} onChanged={loadTeamsData} />
                   )}
                 </article>
               ))}

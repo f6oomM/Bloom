@@ -727,9 +727,55 @@ def get_my_teams(
             "leader_id": membership.team.leader_id,
             "role": membership.role.value,
             "max_members": membership.team.max_members,
+            "member_count": db.query(models.TeamMember).filter(
+                models.TeamMember.team_id == membership.team.id
+            ).count(),
             "is_open": membership.team.is_open
         }
         for membership in memberships
+    ]
+
+
+@router.get("/teams/browse")
+def browse_open_teams(
+    opportunity_id: int | None = None,
+    current_user: models.User = Depends(
+        require_roles(models.UserRole.student)
+    ),
+    db: Session = Depends(get_db)
+):
+    """Open teams that the student has not joined yet."""
+    my_team_ids = [
+        row.team_id
+        for row in db.query(models.TeamMember.team_id).filter(
+            models.TeamMember.student_id == current_user.id
+        ).all()
+    ]
+
+    query = db.query(models.Team).filter(models.Team.is_open == True)
+
+    if my_team_ids:
+        query = query.filter(~models.Team.id.in_(my_team_ids))
+
+    if opportunity_id is not None:
+        query = query.filter(models.Team.opportunity_id == opportunity_id)
+
+    teams = query.order_by(models.Team.created_at.desc()).limit(100).all()
+
+    return [
+        {
+            "team_id": team.id,
+            "name": team.name,
+            "description": team.description,
+            "opportunity_id": team.opportunity_id,
+            "opportunity_title": team.opportunity.title,
+            "max_members": team.max_members,
+            "member_count": db.query(models.TeamMember).filter(
+                models.TeamMember.team_id == team.id
+            ).count(),
+            "is_open": team.is_open
+        }
+        for team in teams
     ]
 
 
