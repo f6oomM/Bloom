@@ -129,6 +129,7 @@ class StudentProfile(Base):
     bio: Mapped[str | None] = mapped_column(Text)
     github_url: Mapped[str | None] = mapped_column(String(255))
     linkedin_url: Mapped[str | None] = mapped_column(String(255))
+    photo_url: Mapped[str | None] = mapped_column(String(255))  # profile picture, e.g. /uploads/<id>.jpg
     looking_for_team: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
                                                    server_default="0", index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now(),
@@ -176,6 +177,7 @@ class Opportunity(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     type: Mapped[OpportunityType] = mapped_column(_enum(OpportunityType, "opportunity_type"), nullable=False)
     city: Mapped[str | None] = mapped_column(String(100), index=True)
+    image_url: Mapped[str | None] = mapped_column(String(255))  # cover picture, e.g. /uploads/<id>.jpg
     is_online: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     start_date: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     end_date: Mapped[datetime | None] = mapped_column(DateTime)

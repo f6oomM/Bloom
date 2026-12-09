@@ -5,7 +5,8 @@ Owner: Ghofrane.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+from ..image_url import check_image_url
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -43,6 +44,7 @@ class OpportunityCreate(BaseModel):
     description: str = Field(min_length=1)
     type: OpportunityType
     city: str | None = Field(default=None, max_length=100)
+    image_url: str | None = Field(default=None, max_length=255)
     is_online: bool = False
     start_date: datetime | None = None
     end_date: datetime | None = None
@@ -51,6 +53,11 @@ class OpportunityCreate(BaseModel):
     max_team_size: int | None = Field(
         default=None, ge=1, le=32767
     )
+
+    @field_validator("image_url")
+    @classmethod
+    def _check_image_url(cls, value):
+        return check_image_url(value)
 
 
 
@@ -169,6 +176,7 @@ def list_my_opportunities(
             "description": opportunity.description,
             "type": opportunity.type,
             "city": opportunity.city,
+            "image_url": opportunity.image_url,
             "start_date": opportunity.start_date,
             "end_date": opportunity.end_date,
             "application_deadline": opportunity.application_deadline,

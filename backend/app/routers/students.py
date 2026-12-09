@@ -7,7 +7,8 @@ Owner: Weam.
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from ..image_url import check_image_url
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -33,7 +34,13 @@ class StudentProfileUpdate(BaseModel):
     bio: str | None = None
     github_url: str | None = Field(default=None, max_length=255)
     linkedin_url: str | None = Field(default=None, max_length=255)
+    photo_url: str | None = Field(default=None, max_length=255)
     looking_for_team: bool | None = None
+
+    @field_validator("photo_url")
+    @classmethod
+    def _check_photo_url(cls, value):
+        return check_image_url(value)
 
 
 class NameList(BaseModel):
@@ -133,6 +140,7 @@ def get_my_profile(
         "bio": profile.bio,
         "github_url": profile.github_url,
         "linkedin_url": profile.linkedin_url,
+        "photo_url": profile.photo_url,
         "looking_for_team": profile.looking_for_team,
         "skills": sorted(skill.name for skill in profile.skills),
         "interests": sorted(item.name for item in profile.interests)
@@ -174,6 +182,7 @@ def update_my_profile(
         "bio": profile.bio,
         "github_url": profile.github_url,
         "linkedin_url": profile.linkedin_url,
+        "photo_url": profile.photo_url,
         "looking_for_team": profile.looking_for_team
     }
 
