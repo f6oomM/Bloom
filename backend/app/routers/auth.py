@@ -110,6 +110,36 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+# --------------------------------------------------
+# In-memory security state
+# (cleared when the server restarts, which is fine for this project)
+# --------------------------------------------------
+
+# Tokens that were logged out: token id -> expiry time
+REVOKED_TOKENS: dict[str, datetime] = {}
+
+# Failed logins per email: email -> list of attempt times
+LOGIN_FAILURES: dict[str, list[datetime]] = {}
+MAX_LOGIN_FAILURES = 5
+LOGIN_LOCK_MINUTES = 15
+
+
+def _recent_failures(email: str) -> list[datetime]:
+    cutoff = datetime.utcnow() - timedelta(minutes=LOGIN_LOCK_MINUTES)
+    recent = [t for t in LOGIN_FAILURES.get(email, []) if t > cutoff]
+    if recent:
+        LOGIN_FAILURES[email] = recent
+    else:
+        LOGIN_FAILURES.pop(email, None)
+    return recent
+
+
+def _forget_old_revoked_tokens():
+    now = datetime.utcnow()
+    for jti in [j for j, exp in REVOKED_TOKENS.items() if exp < now]:
+        REVOKED_TOKENS.pop(jti, None)
+
+
 def create_access_token(user: models.User) -> str:
     if not JWT_SECRET_KEY:
         raise HTTPException(
@@ -121,6 +151,7 @@ def create_access_token(user: models.User) -> str:
 
     payload = {
         "sub": str(user.id),
+        "jti": secrets.token_hex(16),
         "role": user.role.value,
         "iat": now,
         "exp": now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -205,6 +236,9 @@ def get_current_user(
         user_id = int(payload.get("sub"))
 
     except Exception:
+        raise credentials_error
+
+    if payload.get("jti") in REVOKED_TOKENS:
         raise credentials_error
 
     user = db.query(models.User).filter(
@@ -525,6 +559,12 @@ def login(
 ):
     email = data.email.strip().lower()
 
+    if len(_recent_failures(email)) >= MAX_LOGIN_FAILURES:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed login attempts. Please try again in 15 minutes."
+        )
+
     user = db.query(models.User).filter(
         models.User.email == email
     ).first()
@@ -533,10 +573,13 @@ def login(
         data.password,
         user.password_hash
     ):
+        LOGIN_FAILURES.setdefault(email, []).append(datetime.utcnow())
         raise HTTPException(
             status_code=401,
             detail="Incorrect email or password."
         )
+
+    LOGIN_FAILURES.pop(email, None)
 
     if not user.is_active:
         # A student who has not verified the email still has an unused code.
@@ -589,8 +632,22 @@ def get_my_account(
 
 @router.post("/logout")
 def logout(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
     current_user: models.User = Depends(get_current_user)
 ):
+    # The token is valid here (get_current_user checked it). Remember it so it
+    # stops working immediately, even though it has not expired yet.
+    payload = jwt.decode(
+        credentials.credentials,
+        JWT_SECRET_KEY,
+        algorithms=[JWT_ALGORITHM]
+    )
+    _forget_old_revoked_tokens()
+    if payload.get("jti"):
+        REVOKED_TOKENS[payload["jti"]] = datetime.utcfromtimestamp(
+            payload["exp"]
+        )
+
     return {
-        "message": "Logged out successfully. Please remove the token from the client."
+        "message": "Logged out successfully."
     }
