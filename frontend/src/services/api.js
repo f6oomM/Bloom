@@ -123,6 +123,33 @@ export function saveAccountData(partialData, user = getStoredUser()) {
   return next;
 }
 
+// Turns the backend error body into a short readable sentence.
+function errorMessage(data) {
+  const detail = data?.detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    // FastAPI validation errors (422): [{ loc: ["body", "password"], msg: "..." }]
+    return detail
+      .map((item) => {
+        const field = String(item?.loc?.[item.loc.length - 1] ?? "")
+          .replace(/_/g, " ");
+        const label = field ? field.charAt(0).toUpperCase() + field.slice(1) : "";
+        return label ? `${label}: ${item.msg}` : item.msg;
+      })
+      .join(". ");
+  }
+  return "Something went wrong. Please try again.";
+}
+
+// True only when the backend is really down: the request never arrived, or
+// the Vite proxy answered with a 5xx that has no JSON detail from the backend.
+// A server error WITH a detail (for example the 503 "Unable to send
+// verification email") comes from the backend, so it is NOT "unavailable".
+export function isBackendUnavailable(err) {
+  if (err?.network) return true;
+  return typeof err?.status === "number" && err.status >= 500 && !err.hasDetail;
+}
+
 export async function apiRequest(path, options = {}) {
   const token = getToken();
   const headers = {
@@ -131,19 +158,25 @@ export async function apiRequest(path, options = {}) {
     ...(options.headers || {}),
   };
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    const networkError = new Error("Cannot reach the server. Please try again.");
+    networkError.network = true;
+    throw networkError;
+  }
 
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    const message =
-      typeof data.detail === "string"
-        ? data.detail
-        : "Something went wrong. Please try again.";
-    throw new Error(message);
+    const error = new Error(errorMessage(data));
+    error.status = response.status;
+    error.hasDetail = data?.detail !== undefined;
+    throw error;
   }
 
   return data;
