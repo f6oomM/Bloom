@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   apiRequest,
+  isBackendUnavailable,
   findLocalStudentLogin,
   registerLocalStudent,
   setAuthSession,
@@ -23,21 +24,12 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities }) {
   const [regError, setRegError] = useState("");
   const [regLoading, setRegLoading] = useState(false);
 
-  const isBackendUnavailable = (err) => {
-    const msg = String(err?.message || "");
-    return (
-      msg === "Failed to fetch" ||
-      msg.includes("NetworkError") ||
-      msg.includes("Load failed") ||
-      msg.includes("(502)") ||
-      msg.includes("(503)") ||
-      msg.includes("(504)") ||
-      msg.includes("502") ||
-      msg.includes("503") ||
-      msg.includes("504") ||
-      msg === "Something went wrong. Please try again."
-    );
-  };
+  // Email-code (OTP) step after a student signs up
+  const [pendingEmail, setPendingEmail] = useState("");
+  const [otp, setOtp] = useState("");
+  const [otpError, setOtpError] = useState("");
+  const [otpMessage, setOtpMessage] = useState("");
+  const [otpLoading, setOtpLoading] = useState(false);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -102,7 +94,13 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities }) {
           onAuthSuccess(res);
           return;
         }
-        setRegMessage(res?.message || "Account created! You can now log in.");
+        setPendingEmail(regEmail.trim());
+        setOtp("");
+        setOtpError("");
+        setOtpMessage(
+          res?.message || "Registration successful. Please check your email for the code."
+        );
+        return;
       } else {
         const res = await apiRequest("/auth/register/organization", {
           method: "POST",
@@ -140,6 +138,42 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities }) {
       setRegError(err.message);
     } finally {
       setRegLoading(false);
+    }
+  };
+
+  const handleVerify = async (e) => {
+    e.preventDefault();
+    setOtpError("");
+    setOtpLoading(true);
+    try {
+      await apiRequest("/auth/verify-email", {
+        method: "POST",
+        body: JSON.stringify({ email: pendingEmail, otp: otp.trim() }),
+      });
+      setLoginEmail(pendingEmail);
+      setLoginPassword("");
+      setLoginError("");
+      setPendingEmail("");
+      setRegPassword("");
+      setRegMessage("Email verified! You can now log in.");
+    } catch (err) {
+      setOtpError(err.message);
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setOtpError("");
+    setOtpMessage("");
+    try {
+      const res = await apiRequest("/auth/resend-otp", {
+        method: "POST",
+        body: JSON.stringify({ email: pendingEmail }),
+      });
+      setOtpMessage(res?.message || "A new code has been sent.");
+    } catch (err) {
+      setOtpError(err.message);
     }
   };
 
@@ -229,7 +263,65 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities }) {
             </form>
           </section>
 
+          {/* Right Card: email code (shown after a student signs up) */}
+          {pendingEmail && (
+            <section className="md:col-span-7 rounded-xl border border-slate-300 bg-white p-6 self-start">
+              <h2 className="text-2xl font-bold text-slate-900">
+                Check your email
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                We sent a 6-digit code to{" "}
+                <span className="font-semibold">{pendingEmail}</span>. It
+                expires in 10 minutes.
+              </p>
+              <form onSubmit={handleVerify} className="mt-5 space-y-4">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  minLength={6}
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                  placeholder="123456"
+                  className="w-40 rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-center font-mono text-lg tracking-widest text-slate-900 focus:border-slate-700 focus:bg-white focus:outline-none"
+                />
+                {otpError && <p className="text-xs text-red-600">{otpError}</p>}
+                {otpMessage && (
+                  <p className="text-xs text-emerald-700 font-medium">
+                    {otpMessage}
+                  </p>
+                )}
+                <div className="flex items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={otpLoading}
+                    className="rounded-md border border-slate-700 bg-slate-200 px-5 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-300 disabled:opacity-50 cursor-pointer"
+                  >
+                    {otpLoading ? "Verifying..." : "Verify email"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResend}
+                    className="text-xs text-slate-600 underline cursor-pointer"
+                  >
+                    Send a new code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingEmail("")}
+                    className="text-xs text-slate-600 underline cursor-pointer"
+                  >
+                    Back
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+
           {/* Right Card: Create an account */}
+          {!pendingEmail && (
           <section className="md:col-span-7 rounded-xl border border-slate-300 bg-white p-6">
             <h2 className="text-2xl font-bold text-slate-900">
               Create an account
@@ -344,6 +436,7 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities }) {
               </button>
             </form>
           </section>
+          )}
         </div>
       </main>
     </div>
