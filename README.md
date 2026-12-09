@@ -158,6 +158,3 @@ Open a GitHub Issue: title, description, steps to reproduce, affected module. Th
 
 ## Team
 Raghad Alomari (Project Manager / Team Lead) · Weam Alshamrani, Ghofrane Hasnaoui (Backend) · Fatima AlSadiq, Jana Al Ramadhan (Frontend) · Fatimah Al Darwish (Database and Integration) · Fajr Alsmail (QA / Documentation)
-ownload link in the Word submission document.
-
-Wishing you all the best!
