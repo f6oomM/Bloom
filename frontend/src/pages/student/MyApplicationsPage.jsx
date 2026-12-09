@@ -163,6 +163,16 @@ export default function MyApplicationsPage({ onViewOpportunity }) {
 
   const handleWithdraw = async (appId) => {
     setNotice("");
+    if (!isDemoToken()) {
+      try {
+        await apiRequest(`/students/applications/${appId}/withdraw`, {
+          method: "PATCH",
+        });
+      } catch (err) {
+        setNotice(err.message);
+        return;
+      }
+    }
     setApplications((prev) => {
       const next = prev.map((item) =>
         item.application_id === appId
@@ -172,7 +182,7 @@ export default function MyApplicationsPage({ onViewOpportunity }) {
       saveAccountData({ applications: next }, getStoredUser());
       return next;
     });
-    setNotice("Application marked as withdrawn and saved to your account.");
+    setNotice("Application withdrawn.");
   };
 
   const filteredApps =
