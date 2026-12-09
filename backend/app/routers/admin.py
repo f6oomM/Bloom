@@ -24,6 +24,8 @@ router = APIRouter(
 
 
 from .auth import require_roles
+from ..models import NotificationType
+from ..notifications import notify
 
 get_current_admin = require_roles(UserRole.admin)
 
@@ -127,6 +129,18 @@ def review_organization(
         if data.decision == ReviewStatus.rejected
         else None
     )
+
+    if data.decision == ReviewStatus.approved:
+        notify(
+            db, organization.user_id, NotificationType.approval_update,
+            "Your organization has been approved. You can now post opportunities."
+        )
+    else:
+        notify(
+            db, organization.user_id, NotificationType.approval_update,
+            "Your organization was not approved. Reason: "
+            + organization.rejection_reason
+        )
 
     db.commit()
     db.refresh(organization)
@@ -250,6 +264,20 @@ def review_opportunity(
         if data.decision == ReviewStatus.rejected
         else None
     )
+
+    if data.decision == ReviewStatus.approved:
+        notify(
+            db, opportunity.organization_id, NotificationType.approval_update,
+            f'Your opportunity "{opportunity.title}" was approved and is now public.',
+            opportunity.id
+        )
+    else:
+        notify(
+            db, opportunity.organization_id, NotificationType.approval_update,
+            f'Your opportunity "{opportunity.title}" was rejected. Reason: '
+            + opportunity.rejection_reason,
+            opportunity.id
+        )
 
     db.commit()
     db.refresh(opportunity)

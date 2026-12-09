@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from .. import models
 from .auth import require_roles
+from ..notifications import notify
 
 
 router = APIRouter(prefix="/students", tags=["Students"])
@@ -564,6 +565,14 @@ def request_to_join_team(
 
     try:
         db.add(join_request)
+
+        requester = get_student_profile(db, current_user.id)
+        notify(
+            db, team.leader_id, models.NotificationType.team_request,
+            f'{requester.full_name} asked to join your team "{team.name}".',
+            team.opportunity_id
+        )
+
         db.commit()
         db.refresh(join_request)
     except Exception:

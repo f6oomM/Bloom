@@ -1,0 +1,120 @@
+"""Notifications are created when something important happens."""
+from datetime import datetime, timedelta
+
+from app import models
+
+
+def make_opportunity(db, org_id, status="approved"):
+    opp = models.Opportunity(
+        organization_id=org_id,
+        title="Test Hackathon",
+        description="Desc",
+        type=models.OpportunityType.hackathon,
+        application_deadline=datetime.utcnow() + timedelta(days=30),
+        status=models.ReviewStatus(status),
+    )
+    db.add(opp)
+    db.commit()
+    db.refresh(opp)
+    return opp
+
+
+def notes(client, headers, url):
+    response = client.get(url, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_student_is_notified_when_application_status_changes(
+    client, db, make_user, login
+):
+    org = make_user("org@bloom.test", role="organization")
+    student = make_user("stu@bloom.test")
+    opp = make_opportunity(db, org.id)
+
+    s_headers = login("stu@bloom.test")
+    o_headers = login("org@bloom.test")
+
+    applied = client.post(
+        "/students/applications",
+        json={"opportunity_id": opp.id},
+        headers=s_headers,
+    )
+    assert applied.status_code == 201, applied.text
+    app_id = db.query(models.Application).one().id
+
+    changed = client.patch(
+        f"/organizations/me/applications/{app_id}/status",
+        json={"status": "accepted"},
+        headers=o_headers,
+    )
+    assert changed.status_code == 200, changed.text
+
+    result = notes(client, s_headers, "/students/notifications")
+    assert len(result) == 1
+    assert result[0]["type"] == "application_update"
+    assert "accepted" in result[0]["message"]
+    assert student.id  # student exists
+
+
+def test_team_leader_is_notified_of_join_request(client, db, make_user, login):
+    org = make_user("org@bloom.test", role="organization")
+    make_user("leader@bloom.test", name="Lina Leader")
+    make_user("member@bloom.test", name="Mona Member")
+    opp = make_opportunity(db, org.id)
+
+    l_headers = login("leader@bloom.test")
+    m_headers = login("member@bloom.test")
+
+    team = client.post(
+        "/students/teams",
+        json={"opportunity_id": opp.id, "name": "Team A", "max_members": 4},
+        headers=l_headers,
+    )
+    assert team.status_code == 201, team.text
+    team_id = team.json().get("team_id") or db.query(models.Team).one().id
+
+    joined = client.post(
+        f"/students/teams/{team_id}/join-requests",
+        json={"message": "Hi"},
+        headers=m_headers,
+    )
+    assert joined.status_code == 201, joined.text
+
+    result = notes(client, l_headers, "/students/notifications")
+    assert len(result) == 1
+    assert result[0]["type"] == "team_request"
+    assert "Mona Member" in result[0]["message"]
+
+
+def test_organization_is_notified_when_admin_reviews(
+    client, db, make_user, login
+):
+    make_user("admin@bloom.test", role="admin")
+    org = make_user("org@bloom.test", role="organization")
+    org.organization_profile.approval_status = models.ReviewStatus.pending
+    db.commit()
+    a_headers = login("admin@bloom.test")
+    o_headers = login("org@bloom.test")
+
+    review = client.patch(
+        f"/admin/organizations/{org.id}/review",
+        json={"decision": "approved"},
+        headers=a_headers,
+    )
+    assert review.status_code == 200, review.text
+
+    opp = make_opportunity(db, org.id, status="pending")
+    review = client.patch(
+        f"/admin/opportunities/{opp.id}/review",
+        json={"decision": "rejected", "rejection_reason": "Too vague"},
+        headers=a_headers,
+    )
+    assert review.status_code == 200, review.text
+
+    result = notes(client, o_headers, "/organizations/me/notifications")
+    assert len(result) == 2
+    assert all(n["type"] == "approval_update" for n in result)
+    assert "rejected" in result[0]["message"]
+    assert "Too vague" in result[0]["message"]
+    assert "approved" in result[1]["message"]

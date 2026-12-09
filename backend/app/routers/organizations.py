@@ -90,6 +90,8 @@ from ..models import User
 
 
 from .auth import require_roles
+from ..models import NotificationType
+from ..notifications import notify
 from ..models import UserRole
 
 get_current_organization = require_roles(UserRole.organization)
@@ -378,6 +380,13 @@ def update_application_status(
     application.status = data.status
     application.status_updated_at = datetime.utcnow()
 
+    notify(
+        db, application.student_id, NotificationType.application_update,
+        f'Your application for "{opportunity.title}" is now: '
+        + data.status.value.replace("_", " "),
+        opportunity.id
+    )
+
     db.commit()
     db.refresh(application)
 
@@ -408,3 +417,33 @@ def get_organization(
         )
 
     return organization
+
+# --------------------------------------------------
+# Organization notifications (approval results)
+# --------------------------------------------------
+
+@router.get("/me/notifications")
+def get_my_notifications(
+    current_user: User = Depends(get_current_organization),
+    db: Session = Depends(get_db)
+):
+    from ..models import Notification
+
+    notifications = db.query(Notification).filter(
+        Notification.user_id == current_user.id
+    ).order_by(
+        Notification.created_at.desc(),
+        Notification.id.desc()
+    ).all()
+
+    return [
+        {
+            "notification_id": n.id,
+            "type": n.type.value,
+            "message": n.message,
+            "opportunity_id": n.opportunity_id,
+            "is_read": n.is_read,
+            "created_at": n.created_at
+        }
+        for n in notifications
+    ]
