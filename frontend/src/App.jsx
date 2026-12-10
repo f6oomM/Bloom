@@ -32,6 +32,7 @@ function App() {
   const [users, setUsers] = useState([])
   const [applications, setApplications] = useState([])
   const [notifications, setNotifications] = useState([])
+  const orgUnreadCount = notifications.filter(n => !n.is_read).length
   const [selected, setSelected] = useState(null)
   const [editing, setEditing] = useState(null)
   const [message, setMessage] = useState('')
@@ -95,6 +96,26 @@ function App() {
     setBusy(true)
     refresh().catch(e => setMessage(e.message)).finally(() => setBusy(false))
   }, [session])
+  // Refresh the organization badge while the dashboard is open.
+  useEffect(() => {
+    if (!session || role !== 'Organization' || !loaded || busy) return
+    let active = true
+    const refreshNotifications = async () => {
+      try {
+        const items = await request('/organizations/me/notifications', session.access_token)
+        if (active) setNotifications(items)
+      } catch { /* Keep the last successful count on a temporary network error. */ }
+    }
+    const timer = window.setInterval(refreshNotifications, 15000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [session, role, loaded, busy])
+  async function markOrgNotificationRead(id) {
+    setBusy(true); setMessage('')
+    try {
+      await api(`/organizations/me/notifications/${id}/read`, 'PATCH')
+      setNotifications(items => items.map(n => n.notification_id === id ? { ...n, is_read: true } : n))
+    } catch (e) { setMessage(e.message) } finally { setBusy(false) }
+  }
   async function login(e) {
     e.preventDefault(); setBusy(true); setMessage('')
     try {
@@ -106,7 +127,7 @@ function App() {
   async function logout() {
     setBusy(true)
     try { await api('/auth/logout', 'POST') } catch { /* Clear the local session even if the server is unavailable. */ }
-    setSession(null); setOrganizations([]); setOpportunities([]); setUsers([]); setApplications([]); setSelected(null); setEditing(null); setForm(emptyForm()); setMessage(''); setLoaded(false); setBusy(false)
+    setSession(null); setOrganizations([]); setOpportunities([]); setUsers([]); setApplications([]); setNotifications([]); setSelected(null); setEditing(null); setForm(emptyForm()); setMessage(''); setLoaded(false); setBusy(false)
   }
   function navigate(next) { setPage(next); setSelected(null); setMessage(''); if (next === 'Add Opportunity') { setEditing(null); setForm(emptyForm()) } }
   async function mutate(path, method, body, success, after) {
@@ -371,7 +392,12 @@ function App() {
                 : 'text-gray-600 hover:bg-gray-100'
             }`}
           >
-            {item}
+            <span className="flex items-center justify-between gap-2">
+              {item}
+              {role === 'Organization' && item === 'Notifications' && orgUnreadCount > 0 && (
+                <span aria-label={`${orgUnreadCount} unread notifications`} className="rounded-full bg-emerald-700 px-2 py-0.5 text-xs font-semibold text-white">{orgUnreadCount}</span>
+              )}
+            </span>
           </button>
         ))}
       </aside>
@@ -644,9 +670,14 @@ function App() {
           <div className="max-w-2xl space-y-3">
             {notifications.length === 0 && <p className="rounded-xl bg-white p-6 text-gray-500 shadow-sm">No notifications yet.</p>}
             {notifications.map(n => (
-              <div key={n.notification_id} className="rounded-xl bg-white p-4 shadow-sm">
-                <p>{n.message}</p>
-                <p className="mt-1 text-xs text-gray-400">{date(n.created_at)}</p>
+              <div key={n.notification_id} className={`rounded-xl bg-white p-4 shadow-sm ${!n.is_read ? 'border-l-4 border-emerald-700' : ''}`}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className={!n.is_read ? 'font-semibold' : ''}>{n.message}</p>
+                    <p className="mt-1 text-xs text-gray-400">{date(n.created_at)} · {n.is_read ? 'Read' : 'Unread'}</p>
+                  </div>
+                  {!n.is_read && <button type="button" disabled={busy} onClick={() => markOrgNotificationRead(n.notification_id)} className="rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50">Mark as read</button>}
+                </div>
               </div>
             ))}
           </div>

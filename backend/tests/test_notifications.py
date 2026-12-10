@@ -145,3 +145,28 @@ def test_organization_is_notified_of_new_application(client, db, make_user, logi
     assert opp.title in result[0]["message"]
     assert result[0]["is_read"] is False
     assert notes(client, other_headers, "/organizations/me/notifications") == []
+
+
+def test_organization_can_mark_only_its_own_notification_read(client, db, make_user, login):
+    owner = make_user("owner@bloom.test", role="organization")
+    other = make_user("other@bloom.test", role="organization")
+    make_user("student@bloom.test")
+    for user in (owner, other):
+        db.add(models.Notification(user_id=user.id,
+            type=models.NotificationType.approval_update, message="Test notification"))
+    db.commit()
+    headers = login("owner@bloom.test")
+    other_headers = login("other@bloom.test")
+    student_headers = login("student@bloom.test")
+    url = "/organizations/me/notifications"
+    own = notes(client, headers, url)[0]
+    foreign = notes(client, other_headers, url)[0]
+    assert own["is_read"] is False
+    own_path = f"{url}/{own['notification_id']}/read"
+    foreign_path = f"{url}/{foreign['notification_id']}/read"
+    assert client.patch(foreign_path, headers=headers).status_code == 404
+    assert client.patch(own_path, headers=student_headers).status_code == 403
+    assert client.patch(own_path, headers=headers).status_code == 200
+    assert notes(client, headers, url)[0]["is_read"] is True
+    assert notes(client, other_headers, url)[0]["is_read"] is False
+    assert client.patch(own_path, headers=headers).status_code == 200
