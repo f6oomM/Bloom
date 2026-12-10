@@ -69,6 +69,34 @@ export default function TeamsPage({
     savedAccount.joinRequests || []
   );
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [teammates, setTeammates] = useState([]);
+  const [teammatesLoading, setTeammatesLoading] = useState(false);
+  const [teammatesError, setTeammatesError] = useState("");
+
+  useEffect(() => {
+    if (activeSubTab !== "teammates") return;
+    let cancelled = false;
+    setTeammates([]);
+    setTeammatesError("");
+    if (isGuest || isDemoToken()) {
+      setTeammatesLoading(false);
+      setTeammatesError("Sign in with a student account to find teammates.");
+      return;
+    }
+    setTeammatesLoading(true);
+    apiRequest("/students/teams/teammates")
+      .then((data) => {
+        if (!cancelled) setTeammates(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (!cancelled) setTeammatesError(err.message || "Unable to load teammates.");
+      })
+      .finally(() => {
+        if (!cancelled) setTeammatesLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [activeSubTab, isGuest, activeUser?.user_id, activeUser?.email]);
+
 
   // Create team form state
   const [teamName, setTeamName] = useState("");
@@ -322,6 +350,24 @@ export default function TeamsPage({
 
         <button
           type="button"
+          onClick={() => {
+            if (isGuest) {
+              onRequireAuth?.("find teammates");
+              return;
+            }
+            setActiveSubTab("teammates");
+          }}
+          className={`rounded-full border px-3.5 py-1 text-xs font-medium cursor-pointer ${
+            activeSubTab === "teammates"
+              ? "border-slate-700 bg-slate-200 font-semibold text-slate-900"
+              : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          Find teammates
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab("my-team")}
           className={`rounded-full border px-3.5 py-1 text-xs font-medium cursor-pointer ${
             activeSubTab === "my-team"
@@ -531,6 +577,41 @@ export default function TeamsPage({
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Students looking for a team */}
+      {activeSubTab === "teammates" && (
+        <div className="mt-6">
+          <h2 className="text-base font-bold text-slate-900">Students looking for a team</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Students who enabled Looking for a team in their profile.
+          </p>
+          {teammatesLoading ? (
+            <p className="mt-4 text-sm text-slate-500">Loading teammates...</p>
+          ) : teammatesError ? (
+            <p role="alert" className="mt-4 text-sm text-red-600">{teammatesError}</p>
+          ) : teammates.length === 0 ? (
+            <div className="mt-4 rounded-xl border border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+              No students are looking for a team right now.
+            </div>
+          ) : (
+            <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-3">
+              {teammates.map((student) => (
+                <article key={student.user_id} className="rounded-xl border border-slate-300 bg-white p-5 break-words">
+                  <h3 className="text-sm font-bold text-slate-900">{student.full_name}</h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {[student.major, student.university, student.city].filter(Boolean).join(" · ")}
+                  </p>
+                  {student.bio && <p className="mt-3 text-sm text-slate-700">{student.bio}</p>}
+                  <h4 className="mt-4 text-xs font-semibold text-slate-800">Skills</h4>
+                  <p className="mt-1 text-xs text-slate-600">{student.skills?.join(", ") || "Not specified"}</p>
+                  <h4 className="mt-3 text-xs font-semibold text-slate-800">Interests</h4>
+                  <p className="mt-1 text-xs text-slate-600">{student.interests?.join(", ") || "Not specified"}</p>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

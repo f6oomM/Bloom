@@ -786,6 +786,38 @@ def browse_open_teams(
     ]
 
 
+@router.get("/teams/teammates")
+def browse_teammates(
+    current_user: models.User = Depends(
+        require_roles(models.UserRole.student)
+    ),
+    db: Session = Depends(get_db)
+):
+    """Other active students who opted in to teammate discovery."""
+    profiles = db.query(models.StudentProfile).join(
+        models.User, models.User.id == models.StudentProfile.user_id
+    ).filter(
+        models.StudentProfile.looking_for_team == True,
+        models.StudentProfile.user_id != current_user.id,
+        models.User.role == models.UserRole.student,
+        models.User.is_active == True
+    ).order_by(models.StudentProfile.full_name, models.StudentProfile.user_id).all()
+
+    return [
+        {
+            "user_id": profile.user_id,
+            "full_name": profile.full_name,
+            "university": profile.university,
+            "major": profile.major,
+            "city": profile.city,
+            "bio": profile.bio,
+            "skills": sorted(skill.name for skill in profile.skills),
+            "interests": sorted(item.name for item in profile.interests)
+        }
+        for profile in profiles
+    ]
+
+
 @router.get("/teams/{team_id}/join-requests")
 def get_team_join_requests(
     team_id: int,
