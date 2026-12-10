@@ -36,7 +36,7 @@ class OrganizationResponse(BaseModel):
 
 from datetime import datetime, timezone
 from pydantic import Field
-from ..models import Opportunity, OpportunityType
+from ..models import Opportunity, OpportunityType, Skill, Interest
 
 
 class OpportunityCreate(BaseModel):
@@ -53,6 +53,9 @@ class OpportunityCreate(BaseModel):
     max_team_size: int | None = Field(
         default=None, ge=1, le=32767
     )
+
+    skill_ids: list[int] | None = Field(default=None, max_length=200)
+    interest_ids: list[int] | None = Field(default=None, max_length=200)
 
     @field_validator("image_url")
     @classmethod
@@ -103,6 +106,27 @@ get_current_organization = require_roles(UserRole.organization)
 
 
 
+@router.get("/opportunity-options")
+def opportunity_options(
+    current_user: User = Depends(get_current_organization),
+    db: Session = Depends(get_db),
+):
+    return {
+        "skills": [{"id": item.id, "name": item.name} for item in db.query(Skill).order_by(Skill.name).all()],
+        "interests": [{"id": item.id, "name": item.name} for item in db.query(Interest).order_by(Interest.name).all()],
+    }
+
+
+def resolve_opportunity_options(db, model, ids, label):
+    if ids is None:
+        return None
+    ids = set(ids)
+    items = db.query(model).filter(model.id.in_(ids)).all() if ids else []
+    if len(items) != len(ids):
+        raise HTTPException(status_code=422, detail=f"Unknown {label} selected")
+    return items
+
+
 @router.post("/opportunities", status_code=status.HTTP_201_CREATED)
 def create_opportunity(
     data: OpportunityCreate,
@@ -125,12 +149,16 @@ def create_opportunity(
 
     validate_opportunity_dates(data)
 
+    skills = resolve_opportunity_options(db, Skill, data.skill_ids, "skill")
+    interests = resolve_opportunity_options(db, Interest, data.interest_ids, "interest")
     opportunity = Opportunity(
-        **data.model_dump(),
+        **data.model_dump(exclude={"skill_ids", "interest_ids"}),
         organization_id=current_user.id,
         status=ReviewStatus.pending
     )
 
+    opportunity.skills = skills or []
+    opportunity.interests = interests or []
     db.add(opportunity)
     db.flush()
     notify_admins(db, f"New opportunity awaiting review: {opportunity.title}.", opportunity.id)
@@ -184,6 +212,10 @@ def list_my_opportunities(
             "requires_application": opportunity.requires_application,
             "max_team_size": opportunity.max_team_size,
             "status": opportunity.status,
+            "skill_ids": sorted(s.id for s in opportunity.skills),
+            "interest_ids": sorted(i.id for i in opportunity.interests),
+            "required_skills": sorted(s.name for s in opportunity.skills),
+            "interests": sorted(i.name for i in opportunity.interests),
             "rejection_reason": opportunity.rejection_reason
         }
         for opportunity in opportunities
@@ -229,8 +261,14 @@ def update_my_opportunity(
 
     validate_opportunity_dates(data)
 
-    for field, value in data.model_dump().items():
+    skills = resolve_opportunity_options(db, Skill, data.skill_ids, "skill")
+    interests = resolve_opportunity_options(db, Interest, data.interest_ids, "interest")
+    for field, value in data.model_dump(exclude={"skill_ids", "interest_ids"}).items():
         setattr(opportunity, field, value)
+    if skills is not None:
+        opportunity.skills = skills
+    if interests is not None:
+        opportunity.interests = interests
 
     # Edited opportunities must be reviewed again.
     opportunity.status = ReviewStatus.pending

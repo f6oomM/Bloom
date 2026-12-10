@@ -142,6 +142,7 @@ def get_opportunity_details(
         "organization_name": opportunity.organization.name,
         "interests": [
             interest.name for interest in opportunity.interests
-        ]
+        ],
+        "required_skills": sorted(skill.name for skill in opportunity.skills)
     }
 

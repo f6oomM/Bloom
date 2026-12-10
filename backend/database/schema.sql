@@ -125,6 +125,14 @@ CREATE TABLE opportunity_interests (
   CONSTRAINT fk_oi_interest FOREIGN KEY (interest_id)    REFERENCES interests(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+CREATE TABLE opportunity_skills (
+  opportunity_id INT NOT NULL,
+  skill_id       INT NOT NULL,
+  PRIMARY KEY (opportunity_id, skill_id),
+  CONSTRAINT fk_os_opp FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE,
+  CONSTRAINT fk_os_skill FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- ---------------------------------------------------------------
 -- Student actions
 -- ---------------------------------------------------------------

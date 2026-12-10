@@ -282,6 +282,15 @@ export default function OpportunityDetailsPage({
             </div>
           )}
 
+          <div className="mt-6">
+            <h2 className="text-sm font-bold text-slate-900">Required Skills</h2>
+            {details.required_skills?.length ? (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {details.required_skills.map(skill => <span key={skill} className="rounded-full border border-slate-400 bg-white px-3 py-1 text-xs text-slate-800">{skill}</span>)}
+              </div>
+            ) : <p className="mt-1.5 text-sm text-slate-600">No specific skills listed.</p>}
+          </div>
+
           {/* Optional Apply Message Box */}
           {showApplyForm && (
             <form

@@ -184,6 +184,8 @@ def list_pending_opportunities(
             "end_date": opportunity.end_date,
             "application_deadline": opportunity.application_deadline,
             "status": opportunity.status,
+            "required_skills": sorted(s.name for s in opportunity.skills),
+            "interests": sorted(i.name for i in opportunity.interests),
             "created_at": opportunity.created_at
         }
         for opportunity in opportunities
