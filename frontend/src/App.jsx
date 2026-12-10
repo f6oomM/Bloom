@@ -178,6 +178,14 @@ function App() {
   }
   function deleteOpportunity(id) { if (window.confirm('Delete this opportunity?')) mutate(`/organizations/me/opportunities/${id}`, 'DELETE', null, 'Opportunity deleted.') }
   function updateUser(id, status) { mutate(`/admin/users/${id}/status`, 'PATCH', { is_active: status === 'Active' }, 'User account updated.') }
+  async function viewApplicant(id) {
+    setBusy(true); setMessage(''); setSelected(null)
+    try {
+      const profile = await api(`/organizations/me/applications/${id}/student-profile`)
+      setSelected(profile)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } catch (e) { setMessage(e.message) } finally { setBusy(false) }
+  }
   function updateApplication(id, status) { mutate(`/organizations/me/applications/${id}/status`, 'PATCH', { status: status.toLowerCase().replaceAll(' ', '_') }, 'Application status updated.') }
 
   function Table({ headers, children }) {
@@ -202,7 +210,8 @@ function App() {
       Rejected: 'bg-red-100 text-red-700',
       Active: 'bg-green-100 text-green-700',
       Suspended: 'bg-red-100 text-red-700',
-      Accepted: 'bg-green-100 text-green-700'
+      Accepted: 'bg-green-100 text-green-700',
+      'Under Review': 'bg-yellow-100 text-yellow-700'
     }
 
     return (
@@ -743,6 +752,36 @@ function App() {
 
         {loaded && role === 'Organization' && page === 'Applications' && (
           <>
+            {selected?.application_id && (
+              <section className="rounded-xl bg-white p-6 shadow-sm" aria-label="Applicant profile">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    {selected.photo_url && <img src={imageSrc(selected.photo_url)} alt="Applicant" className="h-16 w-16 rounded-full object-cover" />}
+                    <div><h2 className="text-xl font-bold">{selected.full_name}</h2><p className="text-sm text-gray-500">Application for {selected.opportunity_title}</p></div>
+                  </div>
+                  <button className="rounded-lg bg-gray-200 px-4 py-2 text-sm" onClick={() => setSelected(null)}>Close profile</button>
+                </div>
+                <dl className="mt-5 grid gap-4 sm:grid-cols-2">
+                  {[
+                    ['University', selected.university], ['Major', selected.major],
+                    ['Year level', selected.year_level], ['City', selected.city],
+                    ['GitHub', selected.github_url], ['LinkedIn', selected.linkedin_url]
+                  ].map(([label, value]) => (
+                    <div key={label} className="min-w-0"><dt className="text-sm font-semibold text-gray-500">{label}</dt><dd className="break-words">{value ?? '—'}</dd></div>
+                  ))}
+                </dl>
+                <div className="mt-5"><h3 className="font-semibold">About</h3><p className="mt-1 whitespace-pre-wrap break-words text-gray-700">{selected.bio || '—'}</p></div>
+                {['skills', 'interests'].map(field => (
+                  <div key={field} className="mt-5">
+                    <h3 className="font-semibold">{titleCase(field)}</h3>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {selected[field]?.length ? selected[field].map(value => <span key={value} className="rounded-full bg-emerald-50 px-3 py-1 text-sm text-emerald-800">{value}</span>) : <span className="text-sm text-gray-500">Not specified</span>}
+                    </div>
+                  </div>
+                ))}
+                <div className="mt-5 rounded-lg bg-emerald-50 p-4"><h3 className="font-semibold">Application message</h3><p className="mt-1 whitespace-pre-wrap break-words">{selected.message || 'No message provided.'}</p></div>
+              </section>
+            )}
             <Table headers={['Student', 'Opportunity', 'Status', 'Action']}>
               {applications
                 .filter(a => myOpps.some(o => o.title === a.opportunity))
@@ -752,12 +791,16 @@ function App() {
                     <td className="p-4">{app.opportunity}</td>
                     <td className="p-4"><Status value={app.status} /></td>
                     <td className="p-4">
-                      {['Submitted', 'Under Review'].includes(app.status) ? (
-                        <div className="flex gap-2">
-                          <button disabled={busy} className={green} onClick={() => updateApplication(app.id, 'Accepted')}>Accept</button>
-                          <button disabled={busy} className={red} onClick={() => updateApplication(app.id, 'Rejected')}>Reject</button>
-                        </div>
-                      ) : 'Reviewed'}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button disabled={busy} className={pink} onClick={() => viewApplicant(app.id)}>View profile</button>
+                        {app.status === 'Submitted' && <button disabled={busy} className="rounded-lg bg-yellow-100 px-4 py-2 text-sm font-medium text-yellow-800 disabled:opacity-50" onClick={() => updateApplication(app.id, 'Under Review')}>Under Review</button>}
+                        {['Submitted', 'Under Review'].includes(app.status) ? (
+                          <>
+                            <button disabled={busy} className={green} onClick={() => updateApplication(app.id, 'Accepted')}>Accept</button>
+                            <button disabled={busy} className={red} onClick={() => updateApplication(app.id, 'Rejected')}>Reject</button>
+                          </>
+                        ) : <span className="text-sm text-gray-500">{app.status === 'Withdrawn' ? 'Withdrawn' : 'Reviewed'}</span>}
+                      </div>
                     </td>
                   </tr>
                 ))}

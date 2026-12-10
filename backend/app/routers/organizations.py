@@ -339,6 +339,43 @@ def list_opportunity_applications(
     ]
 
 
+@router.get("/me/applications/{application_id}/student-profile")
+def get_applicant_profile(
+    application_id: int = Path(ge=1),
+    current_user: User = Depends(get_current_organization),
+    db: Session = Depends(get_db),
+):
+    application = db.get(Application, application_id)
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+    opportunity = db.get(Opportunity, application.opportunity_id)
+    if opportunity is None or opportunity.organization_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Application not found")
+    organization = db.get(OrganizationProfile, current_user.id)
+    if organization is None or organization.approval_status != ReviewStatus.approved:
+        raise HTTPException(status_code=403, detail="Organization approval required")
+    student = db.get(StudentProfile, application.student_id)
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student profile not found")
+    return {
+        "application_id": application.id,
+        "student_id": student.user_id,
+        "full_name": student.full_name,
+        "university": student.university,
+        "major": student.major,
+        "year_level": student.year_level,
+        "city": student.city,
+        "bio": student.bio,
+        "github_url": student.github_url,
+        "linkedin_url": student.linkedin_url,
+        "photo_url": student.photo_url,
+        "skills": sorted(skill.name for skill in student.skills),
+        "interests": sorted(interest.name for interest in student.interests),
+        "message": application.message,
+        "opportunity_title": opportunity.title,
+    }
+
+
 # ---------- Update student application status ----------
 
 from pydantic import Field

@@ -232,3 +232,68 @@ def test_admin_can_mark_only_own_notifications_read(client, db, make_user, login
     assert client.patch(own_path, headers=headers).status_code == 200
     assert notes(client, headers, url)[0]["is_read"] is True
     assert notes(client, other_headers, url)[0]["is_read"] is False
+
+
+
+def test_applicant_profile_is_available_only_to_own_approved_organization(client, db, make_user, login):
+    owner = make_user("owner@bloom.test", role="organization")
+    other = make_user("other@bloom.test", role="organization")
+    student = make_user("applicant@bloom.test", name="QA Applicant")
+    student.student_profile.major = "AI"
+    student.student_profile.bio = "QA profile"
+    student.student_profile.skills = [models.Skill(name="Python")]
+    student.student_profile.interests = [models.Interest(name="AI")]
+    db.commit()
+    opp = make_opportunity(db, owner.id)
+    sh = login("applicant@bloom.test")
+    oh = login("owner@bloom.test")
+    otherh = login("other@bloom.test")
+    applied = client.post("/students/applications", json={"opportunity_id": opp.id, "message": "My application"}, headers=sh)
+    assert applied.status_code == 201, applied.text
+    app_id = db.query(models.Application).one().id
+    path = f"/organizations/me/applications/{app_id}/student-profile"
+    response = client.get(path, headers=oh)
+    assert response.status_code == 200, response.text
+    profile = response.json()
+    assert profile["full_name"] == "QA Applicant"
+    assert profile["major"] == "AI"
+    assert profile["bio"] == "QA profile"
+    assert profile["skills"] == ["Python"]
+    assert profile["interests"] == ["AI"]
+    assert profile["message"] == "My application"
+    assert "password_hash" not in profile
+    assert client.get(path, headers=otherh).status_code == 404
+    assert client.get(path, headers=sh).status_code == 403
+    assert client.get(path).status_code == 401
+    assert client.get("/organizations/me/applications/999999/student-profile", headers=oh).status_code == 404
+    owner.organization_profile.approval_status = models.ReviewStatus.pending
+    db.commit()
+    assert client.get(path, headers=oh).status_code == 403
+
+
+def test_under_review_status_is_saved_and_student_notified(client, db, make_user, login):
+    owner = make_user("owner@bloom.test", role="organization")
+    make_user("other@bloom.test", role="organization")
+    make_user("applicant@bloom.test")
+    opp = make_opportunity(db, owner.id)
+    sh = login("applicant@bloom.test")
+    oh = login("owner@bloom.test")
+    otherh = login("other@bloom.test")
+    response = client.post("/students/applications", json={"opportunity_id": opp.id}, headers=sh)
+    assert response.status_code == 201, response.text
+    app_id = db.query(models.Application).one().id
+    path = f"/organizations/me/applications/{app_id}/status"
+    body = {"status": "under_review"}
+    assert client.patch(path, json=body, headers=otherh).status_code == 404
+    assert client.patch(path, json=body, headers=sh).status_code == 403
+    response = client.patch(path, json=body, headers=oh)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "under_review"
+    db.expire_all()
+    assert db.get(models.Application, app_id).status == models.ApplicationStatus.under_review
+    result = notes(client, sh, "/students/notifications")
+    assert len(result) == 1
+    assert "under review" in result[0]["message"]
+    response = client.patch(path, json={"status": "accepted"}, headers=oh)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "accepted"
