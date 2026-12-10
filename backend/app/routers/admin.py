@@ -24,7 +24,7 @@ router = APIRouter(
 
 
 from .auth import require_roles
-from ..models import NotificationType
+from ..models import Notification, NotificationType
 from ..notifications import notify
 
 get_current_admin = require_roles(UserRole.admin)
@@ -357,3 +357,36 @@ def update_user_status(
         "user_id": user.id,
         "is_active": user.is_active
     }
+
+
+@router.get("/notifications")
+def get_admin_notifications(
+    current_user: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    items = db.query(Notification).filter(
+        Notification.user_id == current_user.id
+    ).order_by(Notification.created_at.desc(), Notification.id.desc()).all()
+    return [
+        {"notification_id": n.id, "type": n.type.value, "message": n.message,
+         "opportunity_id": n.opportunity_id, "is_read": n.is_read,
+         "created_at": n.created_at}
+        for n in items
+    ]
+
+
+@router.patch("/notifications/{notification_id}/read")
+def mark_admin_notification_read(
+    notification_id: int,
+    current_user: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    notification = db.query(Notification).filter(
+        Notification.id == notification_id,
+        Notification.user_id == current_user.id,
+    ).first()
+    if notification is None:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    notification.is_read = True
+    db.commit()
+    return {"message": "Notification marked as read."}

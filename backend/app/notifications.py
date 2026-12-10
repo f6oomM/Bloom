@@ -15,3 +15,14 @@ def notify(db, user_id, type_, message, opportunity_id=None):
             opportunity_id=opportunity_id,
         )
     )
+
+
+def notify_admins(db, message, opportunity_id=None):
+    """Notify active administrators using the existing review notification type."""
+    admins = db.query(models.User).filter(
+        models.User.role == models.UserRole.admin,
+        models.User.is_active.is_(True),
+    ).all()
+    for admin in admins:
+        notify(db, admin.id, models.NotificationType.approval_update,
+               message, opportunity_id)

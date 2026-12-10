@@ -98,7 +98,7 @@ from ..models import User
 
 from .auth import require_roles
 from ..models import NotificationType
-from ..notifications import notify
+from ..notifications import notify, notify_admins
 from ..models import UserRole
 
 get_current_organization = require_roles(UserRole.organization)
@@ -134,6 +134,8 @@ def create_opportunity(
     )
 
     db.add(opportunity)
+    db.flush()
+    notify_admins(db, f"New opportunity awaiting review: {opportunity.title}.", opportunity.id)
     db.commit()
     db.refresh(opportunity)
 

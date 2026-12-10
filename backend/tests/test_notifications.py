@@ -170,3 +170,65 @@ def test_organization_can_mark_only_its_own_notification_read(client, db, make_u
     assert notes(client, headers, url)[0]["is_read"] is True
     assert notes(client, other_headers, url)[0]["is_read"] is False
     assert client.patch(own_path, headers=headers).status_code == 200
+
+
+
+def test_admins_are_notified_of_registration_and_new_opportunity(client, db, make_user, login):
+    make_user("admin@bloom.test", role="admin")
+    make_user("second-admin@bloom.test", role="admin")
+    inactive = make_user("inactive-admin@bloom.test", role="admin", active=False)
+    make_user("approved-org@bloom.test", role="organization")
+    make_user("student@bloom.test")
+    admin_headers = login("admin@bloom.test")
+    second_headers = login("second-admin@bloom.test")
+    org_headers = login("approved-org@bloom.test")
+    student_headers = login("student@bloom.test")
+    url = "/admin/notifications"
+    payload = {"organization_name": "New QA Organization", "industry": "Technology",
+               "contact_email": "new-qa@bloom.test", "password": "Demo@1234"}
+    registered = client.post("/auth/register/organization", json=payload)
+    assert registered.status_code == 201, registered.text
+    assert client.post("/auth/register/organization", json=payload).status_code == 409
+    start = datetime.utcnow() + timedelta(days=10)
+    created = client.post("/organizations/opportunities", headers=org_headers, json={
+        "title": "New QA Hackathon", "type": "hackathon", "description": "QA test",
+        "city": "Riyadh", "start_date": start.isoformat(),
+        "end_date": (start + timedelta(days=1)).isoformat(),
+        "application_deadline": (start - timedelta(days=1)).isoformat(),
+    })
+    assert created.status_code == 201, created.text
+    for headers in (admin_headers, second_headers):
+        result = notes(client, headers, url)
+        assert len(result) == 2
+        assert "New QA Hackathon" in result[0]["message"]
+        assert result[0]["opportunity_id"] == created.json()["opportunity_id"]
+        assert "New QA Organization" in result[1]["message"]
+        assert all(not n["is_read"] for n in result)
+    assert db.query(models.Notification).filter_by(user_id=inactive.id).count() == 0
+    assert client.get(url, headers=org_headers).status_code == 403
+    assert client.get(url, headers=student_headers).status_code == 403
+    assert notes(client, org_headers, "/organizations/me/notifications") == []
+    assert notes(client, student_headers, "/students/notifications") == []
+
+
+def test_admin_can_mark_only_own_notifications_read(client, db, make_user, login):
+    admin = make_user("admin@bloom.test", role="admin")
+    other = make_user("other-admin@bloom.test", role="admin")
+    make_user("student@bloom.test")
+    for user in (admin, other):
+        db.add(models.Notification(user_id=user.id,
+            type=models.NotificationType.approval_update, message="Review required"))
+    db.commit()
+    headers = login("admin@bloom.test")
+    other_headers = login("other-admin@bloom.test")
+    student_headers = login("student@bloom.test")
+    url = "/admin/notifications"
+    own = notes(client, headers, url)[0]
+    foreign = notes(client, other_headers, url)[0]
+    own_path = f"{url}/{own['notification_id']}/read"
+    foreign_path = f"{url}/{foreign['notification_id']}/read"
+    assert client.patch(foreign_path, headers=headers).status_code == 404
+    assert client.patch(own_path, headers=student_headers).status_code == 403
+    assert client.patch(own_path, headers=headers).status_code == 200
+    assert notes(client, headers, url)[0]["is_read"] is True
+    assert notes(client, other_headers, url)[0]["is_read"] is False

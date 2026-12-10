@@ -9,7 +9,7 @@ import CalendarPage from './pages/student/CalendarPage'
 import TeamsPage from './pages/student/TeamsPage'
 import NotificationsPage from './pages/student/NotificationsPage'
 import StudentProfile from './pages/student/StudentProfile'
-import { clearAuthSession, getAccountData, getStoredUser, imageSrc, saveAccountData, uploadImage } from './services/api'
+import { apiRequest, isDemoToken, clearAuthSession, getAccountData, getStoredUser, imageSrc, saveAccountData, uploadImage } from './services/api'
 
 const API = import.meta.env.VITE_API_URL || '/api'
 const titleCase = value => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())
@@ -32,7 +32,7 @@ function App() {
   const [users, setUsers] = useState([])
   const [applications, setApplications] = useState([])
   const [notifications, setNotifications] = useState([])
-  const orgUnreadCount = notifications.filter(n => !n.is_read).length
+  const staffUnreadCount = notifications.filter(n => !n.is_read).length
   const [selected, setSelected] = useState(null)
   const [editing, setEditing] = useState(null)
   const [message, setMessage] = useState('')
@@ -64,7 +64,7 @@ function App() {
     return false
   }
 
-  const adminPages = ['Dashboard', 'Organizations', 'Opportunities', 'Users']
+  const adminPages = ['Dashboard', 'Organizations', 'Opportunities', 'Users', 'Notifications']
   const orgPages = ['Dashboard', 'Add Opportunity', 'My Opportunities', 'Applications', 'Notifications']
   const pendingOrgs = organizations
   const pendingOpps = opportunities.filter(x => x.status === 'Pending')
@@ -74,6 +74,7 @@ function App() {
   const green = button + ' bg-green-600 hover:bg-green-700'
   const red = button + ' bg-red-600 hover:bg-red-700'
   const api = (path, method, body) => request(path, session.access_token, method, body)
+  const notificationPath = role === 'Admin' ? '/admin/notifications' : '/organizations/me/notifications'
   async function refresh() {
     setLoaded(false)
     const mapOpp = o => ({ ...o, category: titleCase(o.type), deadline: date(o.application_deadline), organization: o.organization_id, status: titleCase(o.status) })
@@ -82,12 +83,13 @@ function App() {
       setOrganizations(orgs.map(o => ({ ...o, id: o.user_id, status: titleCase(o.approval_status) })))
       setOpportunities(opps.map(mapOpp))
       setUsers(accounts.map(u => ({ ...u, role: titleCase(u.role), status: u.is_active ? 'Active' : 'Suspended' })))
+      setNotifications(await api(notificationPath))
     } else {
       const opps = await api('/organizations/me/opportunities')
       const groups = await Promise.all(opps.map(async o => (await api(`/organizations/me/opportunities/${o.id}/applications`)).map(a => ({ ...a, id: a.application_id, student: a.student_name, opportunity: o.title, status: titleCase(a.status) }))))
       setOpportunities(opps.map(mapOpp))
       setApplications(groups.flat())
-      setNotifications(await api('/organizations/me/notifications'))
+      setNotifications(await api(notificationPath))
     }
     setLoaded(true)
   }
@@ -96,23 +98,42 @@ function App() {
     setBusy(true)
     refresh().catch(e => setMessage(e.message)).finally(() => setBusy(false))
   }, [session])
-  // Refresh the organization badge while the dashboard is open.
+  // Refresh the staff badge while the dashboard is open.
   useEffect(() => {
-    if (!session || role !== 'Organization' || !loaded || busy) return
+    if (!session || !['Organization', 'Admin'].includes(role) || !loaded || busy) return
     let active = true
     const refreshNotifications = async () => {
       try {
-        const items = await request('/organizations/me/notifications', session.access_token)
+        const items = await request(notificationPath, session.access_token)
         if (active) setNotifications(items)
       } catch { /* Keep the last successful count on a temporary network error. */ }
     }
     const timer = window.setInterval(refreshNotifications, 15000)
     return () => { active = false; window.clearInterval(timer) }
-  }, [session, role, loaded, busy])
-  async function markOrgNotificationRead(id) {
+  }, [session, role, loaded, busy, notificationPath])
+  // Load the student badge before the Notifications page is ever opened.
+  // That page manages its own updates while mounted; resume polling elsewhere.
+  useEffect(() => {
+    if (!studentUser || portalMode !== 'student') {
+      setUnreadNotifs(0)
+      return
+    }
+    if (studentTab === 'notifications' || isDemoToken()) return
+    let active = true
+    const loadUnread = async () => {
+      try {
+        const items = await apiRequest('/students/notifications')
+        if (active) setUnreadNotifs(items.filter(n => !n.is_read).length)
+      } catch { /* Keep the last successful count during network errors. */ }
+    }
+    loadUnread()
+    const timer = window.setInterval(loadUnread, 15000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [studentUser, studentTab, portalMode])
+  async function markStaffNotificationRead(id) {
     setBusy(true); setMessage('')
     try {
-      await api(`/organizations/me/notifications/${id}/read`, 'PATCH')
+      await api(`${notificationPath}/${id}/read`, 'PATCH')
       setNotifications(items => items.map(n => n.notification_id === id ? { ...n, is_read: true } : n))
     } catch (e) { setMessage(e.message) } finally { setBusy(false) }
   }
@@ -206,6 +227,7 @@ function App() {
         onAuthSuccess={(authData) => {
           if (authData.role === 'student') {
             const savedProfile = getAccountData(authData)?.profile
+            setUnreadNotifs(0)
             setStudentUser(authData)
             setStudentDisplayName(
               savedProfile?.full_name || authData.full_name || authData.email || 'Student'
@@ -246,6 +268,7 @@ function App() {
           unreadCount={studentUser ? unreadNotifs : 0}
           onLogout={() => {
             clearAuthSession()
+            setUnreadNotifs(0)
             setStudentUser(null)
             setStudentDisplayName('Guest')
             setSelectedStudentOpp(null)
@@ -394,8 +417,8 @@ function App() {
           >
             <span className="flex items-center justify-between gap-2">
               {item}
-              {role === 'Organization' && item === 'Notifications' && orgUnreadCount > 0 && (
-                <span aria-label={`${orgUnreadCount} unread notifications`} className="rounded-full bg-emerald-700 px-2 py-0.5 text-xs font-semibold text-white">{orgUnreadCount}</span>
+              {item === 'Notifications' && staffUnreadCount > 0 && (
+                <span aria-label={`${staffUnreadCount} unread notifications`} className="rounded-full bg-emerald-700 px-2 py-0.5 text-xs font-semibold text-white">{staffUnreadCount}</span>
               )}
             </span>
           </button>
@@ -666,7 +689,7 @@ function App() {
           </form>
         )}
 
-        {loaded && role === 'Organization' && page === 'Notifications' && (
+        {loaded && ['Organization', 'Admin'].includes(role) && page === 'Notifications' && (
           <div className="max-w-2xl space-y-3">
             {notifications.length === 0 && <p className="rounded-xl bg-white p-6 text-gray-500 shadow-sm">No notifications yet.</p>}
             {notifications.map(n => (
@@ -676,7 +699,7 @@ function App() {
                     <p className={!n.is_read ? 'font-semibold' : ''}>{n.message}</p>
                     <p className="mt-1 text-xs text-gray-400">{date(n.created_at)} · {n.is_read ? 'Read' : 'Unread'}</p>
                   </div>
-                  {!n.is_read && <button type="button" disabled={busy} onClick={() => markOrgNotificationRead(n.notification_id)} className="rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50">Mark as read</button>}
+                  {!n.is_read && <button type="button" disabled={busy} onClick={() => markStaffNotificationRead(n.notification_id)} className="rounded-lg border border-emerald-700 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50">Mark as read</button>}
                 </div>
               </div>
             ))}

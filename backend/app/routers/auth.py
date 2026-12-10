@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from .. import models
+from ..notifications import notify_admins
 
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -375,6 +376,7 @@ def register_organization(
 
     try:
         db.add(user)
+        notify_admins(db, f"New organization awaiting approval: {user.organization_profile.name}.")
         db.commit()
 
     except Exception:
