@@ -216,17 +216,12 @@ export default function OpportunityDetailsPage({
           remind_at: null,
         }),
       });
-      saveEventLocally();
       setFeedback({
         type: "success",
         text: res?.message || "Saved to your calendar.",
       });
     } catch (err) {
-      if (shouldFallbackLocally(err)) {
-        saveEventLocally();
-      } else {
-        setFeedback({ type: "error", text: err.message });
-      }
+      setFeedback({ type: "error", text: err.message });
     }
   };
 

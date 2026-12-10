@@ -96,6 +96,19 @@ export default function NotificationsPage({ onUnreadChange }) {
     return () => { active = false; };
   }, [activeUser?.email, activeUser?.user_id]);
 
+  // Keep due reminders visible while the notification page itself is open.
+  useEffect(() => {
+    if (busy || !loaded || isDemoToken()) return;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const data = await apiRequest("/students/notifications");
+        if (active) setNotifications(data);
+      } catch { /* Keep the last successful list. */ }
+    }, 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [busy, loaded, activeUser?.email, activeUser?.user_id]);
+
   const unread = notifications.filter((n) => !n.is_read).length;
   useEffect(() => {
     if (loaded) onUnreadChange?.(unread);
