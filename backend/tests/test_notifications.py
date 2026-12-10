@@ -118,3 +118,30 @@ def test_organization_is_notified_when_admin_reviews(
     assert "rejected" in result[0]["message"]
     assert "Too vague" in result[0]["message"]
     assert "approved" in result[1]["message"]
+
+
+def test_organization_is_notified_of_new_application(client, db, make_user, login):
+    org = make_user("owner@bloom.test", role="organization")
+    make_user("other@bloom.test", role="organization")
+    make_user("applicant@bloom.test")
+    opp = make_opportunity(db, org.id)
+    s_headers = login("applicant@bloom.test")
+    o_headers = login("owner@bloom.test")
+    other_headers = login("other@bloom.test")
+
+    applied = client.post(
+        "/students/applications", json={"opportunity_id": opp.id}, headers=s_headers
+    )
+    assert applied.status_code == 201, applied.text
+    duplicate = client.post(
+        "/students/applications", json={"opportunity_id": opp.id}, headers=s_headers
+    )
+    assert duplicate.status_code == 409, duplicate.text
+
+    result = notes(client, o_headers, "/organizations/me/notifications")
+    assert len(result) == 1
+    assert result[0]["type"] == "application_update"
+    assert result[0]["opportunity_id"] == opp.id
+    assert opp.title in result[0]["message"]
+    assert result[0]["is_read"] is False
+    assert notes(client, other_headers, "/organizations/me/notifications") == []

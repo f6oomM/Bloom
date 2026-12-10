@@ -336,6 +336,13 @@ def apply_to_opportunity(
 
     try:
         db.add(application)
+        notify(
+            db,
+            opportunity.organization_id,
+            models.NotificationType.application_update,
+            f"A student submitted a new application for {opportunity.title}.",
+            opportunity_id=opportunity.id,
+        )
         db.commit()
         db.refresh(application)
     except Exception:
