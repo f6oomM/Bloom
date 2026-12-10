@@ -5,7 +5,8 @@ Owner: Ghofrane.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+from ..image_url import check_image_url
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -43,6 +44,7 @@ class OpportunityCreate(BaseModel):
     description: str = Field(min_length=1)
     type: OpportunityType
     city: str | None = Field(default=None, max_length=100)
+    image_url: str | None = Field(default=None, max_length=255)
     is_online: bool = False
     start_date: datetime | None = None
     end_date: datetime | None = None
@@ -51,6 +53,11 @@ class OpportunityCreate(BaseModel):
     max_team_size: int | None = Field(
         default=None, ge=1, le=32767
     )
+
+    @field_validator("image_url")
+    @classmethod
+    def _check_image_url(cls, value):
+        return check_image_url(value)
 
 
 
@@ -90,6 +97,8 @@ from ..models import User
 
 
 from .auth import require_roles
+from ..models import NotificationType
+from ..notifications import notify
 from ..models import UserRole
 
 get_current_organization = require_roles(UserRole.organization)
@@ -167,9 +176,13 @@ def list_my_opportunities(
             "description": opportunity.description,
             "type": opportunity.type,
             "city": opportunity.city,
+            "image_url": opportunity.image_url,
             "start_date": opportunity.start_date,
             "end_date": opportunity.end_date,
             "application_deadline": opportunity.application_deadline,
+            "is_online": opportunity.is_online,
+            "requires_application": opportunity.requires_application,
+            "max_team_size": opportunity.max_team_size,
             "status": opportunity.status,
             "rejection_reason": opportunity.rejection_reason
         }
@@ -378,6 +391,13 @@ def update_application_status(
     application.status = data.status
     application.status_updated_at = datetime.utcnow()
 
+    notify(
+        db, application.student_id, NotificationType.application_update,
+        f'Your application for "{opportunity.title}" is now: '
+        + data.status.value.replace("_", " "),
+        opportunity.id
+    )
+
     db.commit()
     db.refresh(application)
 
@@ -408,3 +428,101 @@ def get_organization(
         )
 
     return organization
+
+# --------------------------------------------------
+# Organization notifications (approval results)
+# --------------------------------------------------
+
+@router.get("/me/notifications")
+def get_my_notifications(
+    current_user: User = Depends(get_current_organization),
+    db: Session = Depends(get_db)
+):
+    from ..models import Notification
+
+    notifications = db.query(Notification).filter(
+        Notification.user_id == current_user.id
+    ).order_by(
+        Notification.created_at.desc(),
+        Notification.id.desc()
+    ).all()
+
+    return [
+        {
+            "notification_id": n.id,
+            "type": n.type.value,
+            "message": n.message,
+            "opportunity_id": n.opportunity_id,
+            "is_read": n.is_read,
+            "created_at": n.created_at
+        }
+        for n in notifications
+    ]
+
+
+# --------------------------------------------------
+# Organization profile (view and edit)
+# --------------------------------------------------
+
+class OrganizationProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=150)
+    description: str | None = None
+    website: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=100)
+    logo_url: str | None = Field(default=None, max_length=255)
+
+
+def _profile_json(org):
+    return {
+        "user_id": org.user_id,
+        "name": org.name,
+        "description": org.description,
+        "website": org.website,
+        "city": org.city,
+        "logo_url": org.logo_url,
+        "approval_status": org.approval_status,
+    }
+
+
+@router.get("/me/profile")
+def get_my_organization_profile(
+    current_user: User = Depends(get_current_organization),
+    db: Session = Depends(get_db)
+):
+    org = db.get(OrganizationProfile, current_user.id)
+
+    if org is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Organization profile not found"
+        )
+
+    return _profile_json(org)
+
+
+@router.put("/me/profile")
+def update_my_organization_profile(
+    data: OrganizationProfileUpdate,
+    current_user: User = Depends(get_current_organization),
+    db: Session = Depends(get_db)
+):
+    org = db.get(OrganizationProfile, current_user.id)
+
+    if org is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Organization profile not found"
+        )
+
+    for field, value in data.model_dump(exclude_unset=True).items():
+        if field == "name" and value is None:
+            continue
+        setattr(org, field, value)
+
+    db.commit()
+    db.refresh(org)
+
+    return {
+        "message": "Organization profile updated successfully",
+        **_profile_json(org)
+    }

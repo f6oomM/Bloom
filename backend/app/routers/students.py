@@ -7,12 +7,15 @@ Owner: Weam.
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from ..image_url import check_image_url
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from .. import models
 from .auth import require_roles
+from ..notifications import notify
 
 
 router = APIRouter(prefix="/students", tags=["Students"])
@@ -31,7 +34,21 @@ class StudentProfileUpdate(BaseModel):
     bio: str | None = None
     github_url: str | None = Field(default=None, max_length=255)
     linkedin_url: str | None = Field(default=None, max_length=255)
+    photo_url: str | None = Field(default=None, max_length=255)
     looking_for_team: bool | None = None
+
+    @field_validator("photo_url")
+    @classmethod
+    def _check_photo_url(cls, value):
+        return check_image_url(value)
+
+
+class NameList(BaseModel):
+    names: list[str] = Field(max_length=30)
+
+
+class JoinRequestDecision(BaseModel):
+    decision: str  # "accepted" or "declined"
 
 
 class ApplicationCreate(BaseModel):
@@ -123,7 +140,10 @@ def get_my_profile(
         "bio": profile.bio,
         "github_url": profile.github_url,
         "linkedin_url": profile.linkedin_url,
-        "looking_for_team": profile.looking_for_team
+        "photo_url": profile.photo_url,
+        "looking_for_team": profile.looking_for_team,
+        "skills": sorted(skill.name for skill in profile.skills),
+        "interests": sorted(item.name for item in profile.interests)
     }
 
 
@@ -162,13 +182,110 @@ def update_my_profile(
         "bio": profile.bio,
         "github_url": profile.github_url,
         "linkedin_url": profile.linkedin_url,
+        "photo_url": profile.photo_url,
         "looking_for_team": profile.looking_for_team
+    }
+
+
+def _replace_names(db, profile, model, relation, names):
+    """Sets a student's skills/interests from a list of names (new names are created)."""
+    clean = []
+    for name in names:
+        name = name.strip()
+        if not name or len(name) > 80:
+            raise HTTPException(
+                status_code=422,
+                detail="Each name must be 1 to 80 characters."
+            )
+        if name.lower() not in [c.lower() for c in clean]:
+            clean.append(name)
+
+    items = []
+    for name in clean:
+        item = db.query(model).filter(
+            func.lower(model.name) == name.lower()
+        ).first()
+        if not item:
+            item = model(name=name)
+            db.add(item)
+        items.append(item)
+
+    try:
+        setattr(profile, relation, items)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Unable to save your list.")
+
+    return sorted(item.name for item in items)
+
+
+@router.put("/me/skills")
+def update_my_skills(
+    data: NameList,
+    current_user: models.User = Depends(
+        require_roles(models.UserRole.student)
+    ),
+    db: Session = Depends(get_db)
+):
+    profile = get_student_profile(db, current_user.id)
+    return {"skills": _replace_names(db, profile, models.Skill, "skills", data.names)}
+
+
+@router.put("/me/interests")
+def update_my_interests(
+    data: NameList,
+    current_user: models.User = Depends(
+        require_roles(models.UserRole.student)
+    ),
+    db: Session = Depends(get_db)
+):
+    profile = get_student_profile(db, current_user.id)
+    return {
+        "interests": _replace_names(
+            db, profile, models.Interest, "interests", data.names
+        )
     }
 
 
 # --------------------------------------------------
 # 2. Application Management
 # --------------------------------------------------
+
+@router.patch("/applications/{application_id}/withdraw")
+def withdraw_application(
+    application_id: int,
+    current_user: models.User = Depends(
+        require_roles(models.UserRole.student)
+    ),
+    db: Session = Depends(get_db)
+):
+    application = db.query(models.Application).filter(
+        models.Application.id == application_id,
+        models.Application.student_id == current_user.id
+    ).first()
+
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found.")
+
+    if application.status not in (
+        models.ApplicationStatus.submitted,
+        models.ApplicationStatus.under_review
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Only submitted or under-review applications can be withdrawn."
+        )
+
+    application.status = models.ApplicationStatus.withdrawn
+    application.status_updated_at = datetime.utcnow()
+    db.commit()
+
+    return {
+        "message": "Application withdrawn.",
+        "application_id": application.id,
+        "status": application.status.value
+    }
 
 @router.post("/applications", status_code=status.HTTP_201_CREATED)
 def apply_to_opportunity(
@@ -564,6 +681,14 @@ def request_to_join_team(
 
     try:
         db.add(join_request)
+
+        requester = get_student_profile(db, current_user.id)
+        notify(
+            db, team.leader_id, models.NotificationType.team_request,
+            f'{requester.full_name} asked to join your team "{team.name}".',
+            team.opportunity_id
+        )
+
         db.commit()
         db.refresh(join_request)
     except Exception:
@@ -602,10 +727,165 @@ def get_my_teams(
             "leader_id": membership.team.leader_id,
             "role": membership.role.value,
             "max_members": membership.team.max_members,
+            "member_count": db.query(models.TeamMember).filter(
+                models.TeamMember.team_id == membership.team.id
+            ).count(),
             "is_open": membership.team.is_open
         }
         for membership in memberships
     ]
+
+
+@router.get("/teams/browse")
+def browse_open_teams(
+    opportunity_id: int | None = None,
+    current_user: models.User = Depends(
+        require_roles(models.UserRole.student)
+    ),
+    db: Session = Depends(get_db)
+):
+    """Open teams that the student has not joined yet."""
+    my_team_ids = [
+        row.team_id
+        for row in db.query(models.TeamMember.team_id).filter(
+            models.TeamMember.student_id == current_user.id
+        ).all()
+    ]
+
+    query = db.query(models.Team).filter(models.Team.is_open == True)
+
+    if my_team_ids:
+        query = query.filter(~models.Team.id.in_(my_team_ids))
+
+    if opportunity_id is not None:
+        query = query.filter(models.Team.opportunity_id == opportunity_id)
+
+    teams = query.order_by(models.Team.created_at.desc()).limit(100).all()
+
+    return [
+        {
+            "team_id": team.id,
+            "name": team.name,
+            "description": team.description,
+            "opportunity_id": team.opportunity_id,
+            "opportunity_title": team.opportunity.title,
+            "max_members": team.max_members,
+            "member_count": db.query(models.TeamMember).filter(
+                models.TeamMember.team_id == team.id
+            ).count(),
+            "is_open": team.is_open
+        }
+        for team in teams
+    ]
+
+
+@router.get("/teams/{team_id}/join-requests")
+def get_team_join_requests(
+    team_id: int,
+    current_user: models.User = Depends(
+        require_roles(models.UserRole.student)
+    ),
+    db: Session = Depends(get_db)
+):
+    """The team leader sees who asked to join."""
+    team = db.query(models.Team).filter(models.Team.id == team_id).first()
+
+    if not team:
+        raise HTTPException(status_code=404, detail="Team not found.")
+
+    if team.leader_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the team leader can see join requests."
+        )
+
+    requests = db.query(models.TeamJoinRequest).filter(
+        models.TeamJoinRequest.team_id == team_id
+    ).order_by(models.TeamJoinRequest.created_at.desc()).all()
+
+    return [
+        {
+            "request_id": r.id,
+            "student_id": r.student_id,
+            "student_name": r.student.full_name,
+            "message": r.message,
+            "status": r.status.value,
+            "created_at": r.created_at
+        }
+        for r in requests
+    ]
+
+
+@router.patch("/teams/join-requests/{request_id}")
+def decide_join_request(
+    request_id: int,
+    data: JoinRequestDecision,
+    current_user: models.User = Depends(
+        require_roles(models.UserRole.student)
+    ),
+    db: Session = Depends(get_db)
+):
+    """The team leader accepts or declines a join request."""
+    if data.decision not in ("accepted", "declined"):
+        raise HTTPException(
+            status_code=422,
+            detail="Decision must be accepted or declined."
+        )
+
+    join_request = db.query(models.TeamJoinRequest).filter(
+        models.TeamJoinRequest.id == request_id
+    ).first()
+
+    if not join_request:
+        raise HTTPException(status_code=404, detail="Join request not found.")
+
+    team = join_request.team
+
+    if team.leader_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the team leader can answer join requests."
+        )
+
+    if join_request.status != models.JoinRequestStatus.pending:
+        raise HTTPException(
+            status_code=409,
+            detail="This request has already been answered."
+        )
+
+    if data.decision == "accepted":
+        member_count = db.query(models.TeamMember).filter(
+            models.TeamMember.team_id == team.id
+        ).count()
+
+        if member_count >= team.max_members:
+            raise HTTPException(
+                status_code=400,
+                detail="The team has reached its maximum number of members."
+            )
+
+        db.add(models.TeamMember(
+            team_id=team.id,
+            student_id=join_request.student_id,
+            role=models.TeamRole.member
+        ))
+        join_request.status = models.JoinRequestStatus.accepted
+        text = f'You were accepted into the team "{team.name}".'
+    else:
+        join_request.status = models.JoinRequestStatus.declined
+        text = f'Your request to join "{team.name}" was declined.'
+
+    notify(
+        db, join_request.student_id, models.NotificationType.team_update,
+        text, team.opportunity_id
+    )
+    db.commit()
+
+    return {
+        "message": "Join request " + join_request.status.value + ".",
+        "request_id": join_request.id,
+        "status": join_request.status.value
+    }
 
 
 @router.get("/teams/join-requests")

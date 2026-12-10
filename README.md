@@ -18,18 +18,29 @@ Bloom/
 |   |   |-- database.py          Database connection and session
 |   |   |-- models.py            SQLAlchemy models (must match schema.sql)
 |   |   |-- init_db.py           Creates the tables from the models
+|   |   |-- notifications.py     Helper that creates in-app notifications
+|   |   |-- image_url.py         Checks that a picture link points to our uploads
 |   |   `-- routers/             API endpoints, one file per area
-|   |       |-- auth.py              Register, log in, email verification
-|   |       |-- students.py          Student profiles, applications, calendar, teams
-|   |       |-- organizations.py     Organization profiles and received applications
-|   |       |-- opportunities.py     Create, list, search and filter opportunities
-|   |       `-- admin.py             Approve or reject organizations and posts
+|   |       |-- auth.py              Register, log in, email code (OTP), logout
+|   |       |-- students.py          Student profile, applications, calendar, notifications, teams
+|   |       |-- organizations.py     Organization profile, opportunities, applications, notifications
+|   |       |-- opportunities.py     Public list, search, filter and details
+|   |       |-- admin.py             Approve or reject organizations and posts, manage users
+|   |       `-- uploads.py           Picture upload (JPG, PNG, WEBP, max 2 MB)
+|   |-- uploads/                 Uploaded pictures (created automatically, not in Git)
 |   |-- database/
 |   |   |-- schema.sql           MySQL schema (16 tables)
 |   |   `-- seed.sql             Demo data (fictional accounts and opportunities)
-|   `-- tests/
-|       `-- test_health.py       Automated tests (pytest)
+|   `-- tests/                   Automated tests (pytest, use a temporary SQLite database)
+|       |-- conftest.py              Shared test setup
+|       `-- test_*.py                Health, auth/OTP, notifications, security, images, teams, ...
 |-- frontend/                    React + Tailwind app (Vite)
+|   `-- src/
+|       |-- index.css            Bloom theme colours (one file re-colours every page)
+|       |-- services/api.js      Calls to the backend, errors, picture upload
+|       |-- pages/student/       Student pages
+|       |-- components/student/  Navbar, default cover image, team leader requests
+|       `-- App.jsx              Organization and admin dashboards
 `-- docs/
     |-- database-schema.md       Description of every table
     `-- bloom-erd.png            Database diagram (ERD)
@@ -74,6 +85,12 @@ Then, inside the `mysql>` prompt (use forward slashes in the path, also on Windo
 
 To start over: `DROP DATABASE bloom;` and run `schema.sql` and `seed.sql` again.
 
+**Already have the database from before the picture feature?** Add the two new columns once (do not drop your data):
+
+    USE bloom;
+    ALTER TABLE opportunities ADD COLUMN image_url VARCHAR(255) NULL AFTER city;
+    ALTER TABLE student_profiles ADD COLUMN photo_url VARCHAR(255) NULL AFTER linkedin_url;
+
 ### 2. Backend
     cd backend
     python -m venv .venv
@@ -85,13 +102,14 @@ To start over: `DROP DATABASE bloom;` and run `schema.sql` and `seed.sql` again.
 Edit `.env` before starting the server:
 - `DATABASE_URL=mysql+pymysql://bloom_user:YOUR_PASSWORD@localhost:3306/bloom`
 - `JWT_SECRET_KEY=` a long random string. Create one with `python -c "import secrets; print(secrets.token_hex(32))"`. The name must be exactly `JWT_SECRET_KEY`, otherwise login fails with "Authentication service is not configured".
-- `SMTP_EMAIL` and `SMTP_APP_PASSWORD` are needed only for the student email verification code.
+- `SMTP_EMAIL` and `SMTP_APP_PASSWORD` are needed for the student email verification code. Without them, student sign-up shows "Unable to send verification email". Use a Gmail account with 2-Step Verification on, then create an App Password at https://myaccount.google.com/apppasswords. Write the 16 characters without spaces. Organization sign-up does not need email.
+- `CORS_ORIGINS` is optional (comma separated). The default allows the Vite dev server (`http://localhost:5173`).
 
 Restart uvicorn after changing `.env`; it does not reload it by itself.
 
 Open http://localhost:8000/docs (Swagger UI). `GET /health` should return `{"status":"ok"}`.
 
-Run the tests (from `backend/`): `python -m pytest`
+Run the tests (from `backend/`): `python -m pytest -q tests`. They use a temporary SQLite file, never your MySQL data, and send no real emails.
 
 Alternative to running `schema.sql`: `python -m app.init_db` creates the tables from the models.
 
@@ -102,6 +120,14 @@ Alternative to running `schema.sql`: `python -m app.init_db` creates the tables 
 
 Open http://localhost:5173. Requests that start with `/api` are forwarded to the backend on port 8000 (see `frontend/vite.config.js`), so start the backend first.
 
+### How the main flows work
+- **Student sign-up:** register, receive a 6-digit code by email (valid 10 minutes, 5 attempts, "Send a new code" after 1 minute), enter it, then log in. A student who is not verified cannot log in.
+- **Organization sign-up:** can log in immediately, but cannot post opportunities until an admin approves the organization. A new or edited opportunity also needs admin approval before students see it.
+- **Notifications:** created when an application status changes, when someone asks to join your team, when a team leader answers, and when an admin approves or rejects an organization or opportunity. Organizations read theirs on the Notifications page.
+- **Teams:** students create a team for an opportunity, others find it under Browse teams and send a request, and the team leader accepts or declines under My team.
+- **Pictures:** organizations add an optional cover picture to an opportunity (a coloured default cover is shown when there is none). Students add a profile photo on their profile page. Files are saved in `backend/uploads/` and served at `/uploads/...`.
+- **Security:** logout makes the token stop working immediately. Five wrong passwords for one email block login for 15 minutes (cleared when the backend restarts). Passwords are 8 to 20 characters.
+
 ### Demo accounts
 Created by `seed.sql`. The password for all of them is the one you hashed (`Demo@1234` in the example above).
 
@@ -110,6 +136,8 @@ Created by `seed.sql`. The password for all of them is the one you hashed (`Demo
 | Admin | `admin@bloom.test` |
 | Organization | `org.riyadh@bloom.test` (one per capital, e.g. `org.dammam@bloom.test`) |
 | Student | `noura.alharbi@bloom.test` |
+
+New student accounts created through the website need a working `SMTP_EMAIL` / `SMTP_APP_PASSWORD` (see above).
 
 ## Git workflow 
 | Branch | Purpose | Who changes it |

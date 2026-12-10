@@ -31,6 +31,7 @@ CREATE TABLE student_profiles (
   bio              TEXT,
   github_url       VARCHAR(255),
   linkedin_url     VARCHAR(255),
+  photo_url        VARCHAR(255),                       -- profile picture, e.g. /uploads/<id>.jpg
   looking_for_team BOOLEAN NOT NULL DEFAULT FALSE,     -- visible in hackathon teammate search
   updated_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_sp_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -94,6 +95,7 @@ CREATE TABLE opportunities (
   description          TEXT NOT NULL,
   type                 ENUM('hackathon','internship','coop','volunteer','workshop','seminar') NOT NULL,
   city                 VARCHAR(100),
+  image_url            VARCHAR(255) NULL,              -- cover picture, e.g. /uploads/<id>.jpg
   is_online            BOOLEAN NOT NULL DEFAULT FALSE,
   start_date           DATETIME NULL,
   end_date             DATETIME NULL,

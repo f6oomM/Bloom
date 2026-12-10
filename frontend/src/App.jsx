@@ -1,8 +1,19 @@
 import { useEffect, useState } from 'react'
 
+import StudentNavbar from './components/student/StudentNavbar'
+import AuthPage from './pages/student/AuthPage'
+import OpportunitiesPage from './pages/student/OpportunitiesPage'
+import OpportunityDetailsPage from './pages/student/OpportunityDetailsPage'
+import MyApplicationsPage from './pages/student/MyApplicationsPage'
+import CalendarPage from './pages/student/CalendarPage'
+import TeamsPage from './pages/student/TeamsPage'
+import NotificationsPage from './pages/student/NotificationsPage'
+import StudentProfile from './pages/student/StudentProfile'
+import { clearAuthSession, getAccountData, getStoredUser, imageSrc, saveAccountData, uploadImage } from './services/api'
+
 const API = import.meta.env.VITE_API_URL || '/api'
 const titleCase = value => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())
-const emptyForm = () => ({ title: '', category: 'internship', description: '', deadline: '' })
+const emptyForm = () => ({ title: '', category: 'internship', description: '', deadline: '', city: '', start_date: '', end_date: '', is_online: false, requires_application: true, max_team_size: '', image_url: '' })
 const date = value => value ? value.slice(0, 10) : ''
 async function request(path, token, method = 'GET', body) {
   const response = await fetch(API + path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })
@@ -20,14 +31,40 @@ function App() {
   const [opportunities, setOpportunities] = useState([])
   const [users, setUsers] = useState([])
   const [applications, setApplications] = useState([])
+  const [notifications, setNotifications] = useState([])
   const [selected, setSelected] = useState(null)
   const [editing, setEditing] = useState(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [form, setForm] = useState(emptyForm)
+
+  const [portalMode, setPortalMode] = useState('student') // 'student' | 'staff' | 'auth'
+  const [studentUser, setStudentUser] = useState(() => {
+    const saved = getStoredUser()
+    return saved?.role === 'student' ? saved : null
+  })
+  const [studentTab, setStudentTab] = useState('opportunities')
+  const [selectedStudentOpp, setSelectedStudentOpp] = useState(null)
+  const [studentDisplayName, setStudentDisplayName] = useState(() => {
+    const saved = getStoredUser()
+    if (saved?.role !== 'student') return 'Guest'
+    const savedProfile = getAccountData(saved)?.profile
+    return savedProfile?.full_name || saved.full_name || saved.email || 'Student'
+  })
+  const [unreadNotifs, setUnreadNotifs] = useState(0)
+  const [authPromptAction, setAuthPromptAction] = useState('')
+
+  const isStudentGuest = !studentUser
+
+  const requireStudentAuth = (actionLabel = 'continue') => {
+    if (studentUser) return true
+    setAuthPromptAction(actionLabel)
+    return false
+  }
+
   const adminPages = ['Dashboard', 'Organizations', 'Opportunities', 'Users']
-  const orgPages = ['Dashboard', 'Add Opportunity', 'My Opportunities', 'Applications']
+  const orgPages = ['Dashboard', 'Add Opportunity', 'My Opportunities', 'Applications', 'Notifications']
   const pendingOrgs = organizations
   const pendingOpps = opportunities.filter(x => x.status === 'Pending')
   const myOpps = opportunities
@@ -49,6 +86,7 @@ function App() {
       const groups = await Promise.all(opps.map(async o => (await api(`/organizations/me/opportunities/${o.id}/applications`)).map(a => ({ ...a, id: a.application_id, student: a.student_name, opportunity: o.title, status: titleCase(a.status) }))))
       setOpportunities(opps.map(mapOpp))
       setApplications(groups.flat())
+      setNotifications(await api('/organizations/me/notifications'))
     }
     setLoaded(true)
   }
@@ -85,13 +123,16 @@ function App() {
   const updateOpp = (id, status) => review('opportunities', id, status)
   function saveOpportunity(e) {
     e.preventDefault()
-    const body = { title: form.title.trim(), description: form.description.trim(), type: form.category, application_deadline: form.deadline ? form.deadline + 'T23:59:59' : null, city: form.city || null, start_date: form.start_date || null, end_date: form.end_date || null, is_online: form.is_online || false, requires_application: form.requires_application ?? true, max_team_size: form.max_team_size || null }
+    const body = { title: form.title.trim(), description: form.description.trim(), type: form.category, application_deadline: form.deadline ? form.deadline + 'T23:59:59' : null, city: form.city || null, image_url: form.image_url || null, start_date: form.start_date ? form.start_date + 'T00:00:00' : null, end_date: form.end_date ? form.end_date + 'T23:59:59' : null, is_online: form.is_online || false, requires_application: form.requires_application ?? true, max_team_size: form.max_team_size ? Number(form.max_team_size) : null }
     if (!body.title || !body.description) { setMessage('Please complete all required fields.'); return }
+    if (body.start_date && body.end_date && body.end_date < body.start_date) { setMessage('End date cannot be before the start date.'); return }
+    if (body.start_date && body.application_deadline && body.application_deadline > body.start_date) { setMessage('The application deadline must be on or before the start date.'); return }
     mutate(editing === null ? '/organizations/opportunities' : `/organizations/me/opportunities/${editing}`, editing === null ? 'POST' : 'PUT', body, 'Opportunity submitted for admin review.', () => { setEditing(null); setForm(emptyForm()); setPage('My Opportunities') })
   }
   function startEdit(item) {
-    if (!window.confirm('The API does not return online, application requirement or team size settings. Saving will use their default values. Continue?')) return
-    setEditing(item.id); setForm({ ...item, category: item.type, deadline: item.deadline }); setPage('Add Opportunity'); setMessage('')
+    setEditing(item.id)
+    setForm({ ...emptyForm(), title: item.title, description: item.description, category: item.type, deadline: date(item.application_deadline), city: item.city || '', start_date: date(item.start_date), end_date: date(item.end_date), is_online: !!item.is_online, requires_application: item.requires_application ?? true, max_team_size: item.max_team_size ?? '', image_url: item.image_url || '' })
+    setPage('Add Opportunity'); setMessage('')
   }
   function deleteOpportunity(id) { if (window.confirm('Delete this opportunity?')) mutate(`/organizations/me/opportunities/${id}`, 'DELETE', null, 'Opportunity deleted.') }
   function updateUser(id, status) { mutate(`/admin/users/${id}/status`, 'PATCH', { is_active: status === 'Active' }, 'User account updated.') }
@@ -138,6 +179,161 @@ function App() {
     )
   }
 
+  if (portalMode === 'auth') {
+    return (
+      <AuthPage
+        onAuthSuccess={(authData) => {
+          if (authData.role === 'student') {
+            const savedProfile = getAccountData(authData)?.profile
+            setStudentUser(authData)
+            setStudentDisplayName(
+              savedProfile?.full_name || authData.full_name || authData.email || 'Student'
+            )
+            setPortalMode('student')
+            setStudentTab('opportunities')
+          } else {
+            setSession(authData)
+            setPortalMode('staff')
+            setPage('Dashboard')
+          }
+        }}
+        onBrowseOpportunities={() => {
+          setPortalMode('student')
+          setStudentTab('opportunities')
+        }}
+      />
+    )
+  }
+
+  if (portalMode === 'student') {
+    const protectedTabs = ['applications', 'calendar', 'teams', 'notifications', 'profile']
+
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900">
+        <StudentNavbar
+          activeTab={studentTab}
+          isGuest={isStudentGuest}
+          onNavigate={(tab) => {
+            if (protectedTabs.includes(tab) && !requireStudentAuth(`view ${tab}`)) {
+              return
+            }
+            setSelectedStudentOpp(null)
+            setStudentTab(tab)
+          }}
+          onOpenAuth={() => setPortalMode('auth')}
+          studentName={studentDisplayName}
+          unreadCount={studentUser ? unreadNotifs : 0}
+          onLogout={() => {
+            clearAuthSession()
+            setStudentUser(null)
+            setStudentDisplayName('Guest')
+            setSelectedStudentOpp(null)
+            setStudentTab('opportunities')
+          }}
+        />
+
+        {studentTab === 'opportunities' && !selectedStudentOpp && (
+          <OpportunitiesPage
+            isGuest={isStudentGuest}
+            onRequireAuth={requireStudentAuth}
+            onSelectOpportunity={(opp) => setSelectedStudentOpp(opp)}
+          />
+        )}
+
+        {studentTab === 'opportunities' && selectedStudentOpp && (
+          <OpportunityDetailsPage
+            opportunity={selectedStudentOpp}
+            isGuest={isStudentGuest}
+            onRequireAuth={requireStudentAuth}
+            onBack={() => setSelectedStudentOpp(null)}
+            onFindTeam={(opp) => {
+              if (!requireStudentAuth('find or create a team')) return
+              setSelectedStudentOpp(opp)
+              setStudentTab('teams')
+            }}
+          />
+        )}
+
+        {studentTab === 'applications' && studentUser && (
+          <MyApplicationsPage
+            onViewOpportunity={(opp) => {
+              setSelectedStudentOpp(opp)
+              setStudentTab('opportunities')
+            }}
+          />
+        )}
+
+        {studentTab === 'calendar' && studentUser && <CalendarPage />}
+
+        {studentTab === 'teams' && studentUser && (
+          <TeamsPage
+            initialOpportunity={selectedStudentOpp}
+            isGuest={isStudentGuest}
+            onRequireAuth={requireStudentAuth}
+          />
+        )}
+
+        {studentTab === 'notifications' && studentUser && (
+          <NotificationsPage onUnreadChange={setUnreadNotifs} />
+        )}
+
+        {studentTab === 'profile' && studentUser && (
+          <StudentProfile
+            studentUser={studentUser}
+            onProfileUpdated={(name) => {
+              const nextName = name || 'Student'
+              setStudentDisplayName(nextName)
+              const currentUser = getStoredUser()
+              if (currentUser) {
+                saveAccountData(
+                  {
+                    profile: {
+                      ...(getAccountData(currentUser)?.profile || {}),
+                      full_name: nextName,
+                    },
+                  },
+                  currentUser
+                )
+              }
+            }}
+          />
+        )}
+
+        {authPromptAction && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-lg">
+              <h2 className="text-lg font-bold text-slate-900">
+                Student account required
+              </h2>
+              <p className="mt-2 text-sm text-slate-600">
+                Log in or create a student account to {authPromptAction}. You can keep browsing public opportunities as a guest anytime.
+              </p>
+              <div className="mt-5 flex flex-wrap justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setAuthPromptAction('')}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Keep browsing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthPromptAction('')
+                    setPortalMode('auth')
+                  }}
+                  className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                >
+                  Log in / Create account
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   if (!session) return (
     <div className="min-h-screen bg-slate-100 flex items-center justify-center p-5">
       <form onSubmit={login} className="w-full max-w-md rounded-2xl bg-white p-8 shadow-sm">
@@ -147,6 +343,7 @@ function App() {
         <label className="block mb-2">Email</label><input type="email" required value={email} onChange={e => setEmail(e.target.value)} className="w-full border rounded-lg p-3 mb-4" />
         <label className="block mb-2">Password</label><input type="password" required value={password} onChange={e => setPassword(e.target.value)} className="w-full border rounded-lg p-3 mb-5" />
         <button disabled={busy} className={pink + ' w-full'}>{busy ? 'Signing in...' : 'Sign in'}</button>
+        <button type="button" onClick={() => setPortalMode('student')} className="mt-3 w-full rounded-lg border border-emerald-700 bg-white px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50 cursor-pointer" > Open Student Portal </button>
       </form>
     </div>
   )
@@ -350,14 +547,109 @@ function App() {
         
               value={form.deadline}
               onChange={e => setForm({ ...form, deadline: e.target.value })}
-              className="mb-6 w-full rounded-lg border border-gray-200 p-3"
+              className="mb-5 w-full rounded-lg border border-gray-200 p-3"
               required
+            />
+
+            <label className="mb-2 block font-medium">Cover Picture (optional)</label>
+            {form.image_url && (
+              <img src={imageSrc(form.image_url)} alt="Cover preview" className="mb-3 h-40 w-full rounded-lg object-cover" />
+            )}
+            <div className="mb-5 flex items-center gap-3">
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={busy}
+                onChange={async e => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (!file) return
+                  try { setMessage(''); const url = await uploadImage(file, session.access_token); setForm(f => ({ ...f, image_url: url })) }
+                  catch (err) { setMessage(err.message) }
+                }}
+                className="text-sm"
+              />
+              {form.image_url && <button type="button" className="text-sm underline" onClick={() => setForm({ ...form, image_url: '' })}>Remove</button>}
+            </div>
+
+            <label className="mb-2 block font-medium">City</label>
+            <input
+              value={form.city}
+              onChange={e => setForm({ ...form, city: e.target.value })}
+              className="mb-5 w-full rounded-lg border border-gray-200 p-3"
+              placeholder="e.g., Dammam (leave empty if online)"
+              maxLength={100}
+            />
+
+            <div className="mb-5 grid grid-cols-2 gap-4">
+              <div>
+                <label className="mb-2 block font-medium">Start Date</label>
+                <input
+                  type="date"
+                  lang="en-US"
+                  value={form.start_date}
+                  onChange={e => setForm({ ...form, start_date: e.target.value })}
+                  className="w-full rounded-lg border border-gray-200 p-3"
+                />
+              </div>
+              <div>
+                <label className="mb-2 block font-medium">End Date</label>
+                <input
+                  type="date"
+                  lang="en-US"
+                  value={form.end_date}
+                  min={form.start_date || undefined}
+                  onChange={e => setForm({ ...form, end_date: e.target.value })}
+                  className="w-full rounded-lg border border-gray-200 p-3"
+                />
+              </div>
+            </div>
+
+            <label className="mb-3 flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={form.is_online}
+                onChange={e => setForm({ ...form, is_online: e.target.checked })}
+              />
+              This is an online opportunity
+            </label>
+
+            <label className="mb-5 flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={form.requires_application}
+                onChange={e => setForm({ ...form, requires_application: e.target.checked })}
+              />
+              Students must apply
+            </label>
+
+            <label className="mb-2 block font-medium">Max Team Size (optional)</label>
+            <input
+              type="number"
+              min="1"
+              max="100"
+              value={form.max_team_size}
+              onChange={e => setForm({ ...form, max_team_size: e.target.value })}
+              className="mb-6 w-full rounded-lg border border-gray-200 p-3"
+              placeholder="Leave empty if not a team event"
             />
 
             <button disabled={busy} type="submit" className={pink}>
               {editing !== null ? 'Save Changes' : 'Submit Opportunity'}
             </button>
           </form>
+        )}
+
+        {loaded && role === 'Organization' && page === 'Notifications' && (
+          <div className="max-w-2xl space-y-3">
+            {notifications.length === 0 && <p className="rounded-xl bg-white p-6 text-gray-500 shadow-sm">No notifications yet.</p>}
+            {notifications.map(n => (
+              <div key={n.notification_id} className="rounded-xl bg-white p-4 shadow-sm">
+                <p>{n.message}</p>
+                <p className="mt-1 text-xs text-gray-400">{date(n.created_at)}</p>
+              </div>
+            ))}
+          </div>
         )}
 
         {loaded && role === 'Organization' && page === 'My Opportunities' && (
