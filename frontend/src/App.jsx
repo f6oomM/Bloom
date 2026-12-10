@@ -121,10 +121,16 @@ function App() {
   const [organizations, setOrganizations] = useState([])
   const [opportunities, setOpportunities] = useState([])
   const [users, setUsers] = useState([])
+  const [userRoleFilter, setUserRoleFilter] = useState('All')
   const [applications, setApplications] = useState([])
   const [notifications, setNotifications] = useState([])
   const staffUnreadCount = notifications.filter(n => !n.is_read).length
   const [selected, setSelected] = useState(null)
+  useEffect(() => {
+    if (!selected) return
+    const panel = document.getElementById('admin-review-details')
+    if (panel) { panel.scrollIntoView({ block: 'start', behavior: 'smooth' }); panel.focus({ preventScroll: true }) }
+  }, [selected])
   const [editing, setEditing] = useState(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -181,7 +187,7 @@ function App() {
   const notificationPath = role === 'Admin' ? '/admin/notifications' : '/organizations/me/notifications'
   async function refresh() {
     setLoaded(false)
-    const mapOpp = o => ({ ...o, category: titleCase(o.type), deadline: date(o.application_deadline), organization: o.organization_id, status: titleCase(o.status) })
+    const mapOpp = o => ({ ...o, category: titleCase(o.type), deadline: date(o.application_deadline), organization: o.organization_name || o.organization_id, status: titleCase(o.status) })
     if (role === 'Admin') {
       const [orgs, opps, accounts] = await Promise.all([api('/admin/organizations/pending'), api('/admin/opportunities/pending'), api('/admin/users')])
       setOrganizations(orgs.map(o => ({ ...o, id: o.user_id, status: titleCase(o.approval_status) })))
@@ -307,6 +313,12 @@ function App() {
     setPage('Add Opportunity'); setMessage(''); setFormErrors({}); setFormError('')
   }
   function deleteOpportunity(id) { if (window.confirm('Delete this opportunity?')) mutate(`/organizations/me/opportunities/${id}`, 'DELETE', null, 'Opportunity deleted.') }
+  async function viewUserProfile(id) {
+    setBusy(true); setMessage(''); setSelected(null)
+    try { setSelected(await api(`/admin/users/${id}/profile`)) }
+    catch (e) { setMessage(e.message) }
+    finally { setBusy(false) }
+  }
   function updateUser(id, status) { mutate(`/admin/users/${id}/status`, 'PATCH', { is_active: status === 'Active' }, 'User account updated.') }
   async function viewApplicant(id) {
     setBusy(true); setMessage(''); setSelected(null)
@@ -547,6 +559,7 @@ function App() {
         {(role === 'Admin' ? adminPages : orgPages).map(item => (
           <button
             key={item}
+            disabled={busy}
             onClick={() => navigate(item)}
             className={`mb-2 block w-full rounded-lg p-3 text-left text-sm ${
               page === item
@@ -612,9 +625,12 @@ function App() {
             {pendingOrgs.length === 0 && <p className="mt-4 text-gray-500">No pending registrations.</p>}
 
             {selected && (
-              <div className="mt-6 rounded-xl bg-white p-6 shadow-sm">
+              <div id="admin-review-details" tabIndex={-1} className="mt-6 rounded-xl bg-white p-6 shadow-sm">
                 <h2 className="text-xl font-bold">Organization Details</h2>
                 <p className="mt-4">Name: {selected.name}</p>
+                <p className="mt-2">Email: {selected.email || '—'}</p>
+                <p className="mt-2">Registered: {date(selected.created_at) || '—'}</p>
+                {selected.logo_url && <img className="mt-3 h-20 w-20 rounded-lg object-contain" src={imageSrc(selected.logo_url)} alt="Organization logo" />}
                 <p className="mt-2">Website: {selected.website || "—"}</p>
                 <p className="mt-2">City: {selected.city || "—"}</p><p className="mt-2">Description: {selected.description}</p>
                 <div className="mt-5 flex flex-wrap gap-3">
@@ -647,13 +663,20 @@ function App() {
             {pendingOpps.length === 0 && <p className="mt-4 text-gray-500">No pending opportunities.</p>}
 
             {selected && (
-              <div className="mt-6 rounded-xl bg-white p-6 shadow-sm">
+              <div id="admin-review-details" tabIndex={-1} className="mt-6 rounded-xl bg-white p-6 shadow-sm">
                 <h2 className="text-xl font-bold">Opportunity Details</h2>
                 <p className="mt-4">Title: {selected.title}</p>
                 <p className="mt-2">Organization: {selected.organization}</p>
                 <p className="mt-2">Category: {selected.category}</p>
                 <p className="mt-2">Description: {selected.description}</p>
-                <p className="mt-2">Deadline: {selected.deadline}</p>
+                <p className="mt-2">Location: {selected.is_online ? 'Online' : 'In-person'}</p>
+                <p className="mt-2">City: {selected.city || '—'}</p>
+                <p className="mt-2">Start date: {date(selected.start_date) || '—'}</p>
+                <p className="mt-2">End date: {date(selected.end_date) || '—'}</p>
+                <p className="mt-2">Deadline: {selected.deadline || '—'}</p>
+                <p className="mt-2">Requires application: {selected.requires_application ? 'Yes' : 'No'}</p>
+                <p className="mt-2">Max team size: {selected.max_team_size ?? '—'}</p>
+                {selected.image_url && <img className="mt-3 max-h-48 rounded-lg object-contain" src={imageSrc(selected.image_url)} alt="Opportunity cover" />}
                 <p className="mt-2">Required skills: {selected.required_skills?.join(', ') || 'None specified'}</p>
                 <p className="mt-2">Interests: {selected.interests?.join(', ') || 'None specified'}</p>
                 <div className="mt-5 flex flex-wrap gap-3">
@@ -667,14 +690,23 @@ function App() {
         )}
 
         {loaded && role === 'Admin' && page === 'Users' && (
-          <Table headers={['ID', 'Email', 'Role', 'Status', 'Action']}>
-            {users.map(user => (
+          <>
+          <label className="mb-4 flex flex-wrap items-center gap-3">Filter by role
+            <select className="rounded-lg border border-gray-200 bg-white p-2" disabled={busy} value={userRoleFilter} onChange={e => { setUserRoleFilter(e.target.value); setSelected(null) }}>
+              {['All', 'Student', 'Organization', 'Admin'].map(r => <option key={r}>{r}</option>)}
+            </select>
+          </label>
+          <Table headers={['ID', 'Name', 'Email', 'Role', 'Status', 'Action']}>
+            {users.filter(user => userRoleFilter === 'All' || user.role === userRoleFilter).map(user => (
               <tr key={user.id} className="border-t border-gray-100">
                 <td className="p-4">{user.id}</td>
+                <td className="p-4">{user.name || (user.role === 'Admin' ? 'Administrator' : '—')}</td>
                 <td className="p-4">{user.email}</td>
                 <td className="p-4">{user.role}</td>
                 <td className="p-4"><Status value={user.status} /></td>
                 <td className="p-4">
+                  <div className="flex flex-wrap gap-2">
+                  <button disabled={busy} className={pink} onClick={() => viewUserProfile(user.id)}>View profile</button>
                   <button
                     disabled={busy || (user.id === session.user_id && user.is_active)}
                     className={user.status === 'Active' ? red : green}
@@ -682,10 +714,32 @@ function App() {
                   >
                     {user.status === 'Active' ? 'Suspend' : 'Activate'}
                   </button>
+                  </div>
                 </td>
               </tr>
             ))}
           </Table>
+          {selected && selected.role && (
+            <div id="admin-review-details" tabIndex={-1} className="mt-6 rounded-xl bg-white p-6 shadow-sm">
+              <h2 className="text-xl font-bold">User Profile (read only)</h2>
+              <p className="mt-4">Name: {selected.profile?.name || '—'}</p>
+              <p className="mt-2">Email: {selected.email}</p>
+              <p className="mt-2">Role: {titleCase(selected.role)}</p>
+              <p className="mt-2">Account status: {selected.is_active ? 'Active' : 'Suspended'}</p>
+              {selected.profile && (selected.role === 'student' ? <>
+                {selected.profile.photo_url && <img className="mt-3 h-20 w-20 rounded-lg object-cover" src={imageSrc(selected.profile.photo_url)} alt="Student photo" />}
+                {[[ 'University', 'university'], ['Major','major'], ['Year level','year_level'], ['City','city'], ['Bio','bio'], ['GitHub','github_url'], ['LinkedIn','linkedin_url']].map(([label, key]) => <p key={key} className="mt-2 break-words">{label}: {selected.profile[key] ?? '—'}</p>)}
+                <p className="mt-2">Looking for a team: {selected.profile.looking_for_team ? 'Yes' : 'No'}</p>
+                <p className="mt-2">Skills: {selected.profile.skills?.join(', ') || '—'}</p>
+                <p className="mt-2">Interests: {selected.profile.interests?.join(', ') || '—'}</p>
+              </> : <>
+                {selected.profile.logo_url && <img className="mt-3 h-20 w-20 rounded-lg object-contain" src={imageSrc(selected.profile.logo_url)} alt="Organization logo" />}
+                {[[ 'City','city'], ['Website','website'], ['Description','description'], ['Approval status','approval_status'], ['Rejection reason','rejection_reason']].map(([label, key]) => <p key={key} className="mt-2 break-words">{label}: {selected.profile[key] ?? '—'}</p>)}
+              </>)}
+              <button className="mt-5 rounded-lg bg-gray-200 px-4 py-2" onClick={() => setSelected(null)}>Close</button>
+            </div>
+          )}
+          </>
         )}
 
         {loaded && role === 'Organization' && page === 'Dashboard' && (

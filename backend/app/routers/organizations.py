@@ -271,11 +271,14 @@ def update_my_opportunity(
         opportunity.interests = interests
 
     # Edited opportunities must be reviewed again.
+    was_pending = opportunity.status == ReviewStatus.pending
     opportunity.status = ReviewStatus.pending
     opportunity.reviewed_by = None
     opportunity.reviewed_at = None
     opportunity.rejection_reason = None
 
+    if not was_pending:
+        notify_admins(db, f"Updated opportunity awaiting review: {opportunity.title}.", opportunity.id)
     db.commit()
     db.refresh(opportunity)
 

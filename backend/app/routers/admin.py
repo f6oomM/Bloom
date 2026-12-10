@@ -5,7 +5,7 @@ Owner: Ghofrane.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
 from ..models import (
@@ -40,6 +40,7 @@ def list_pending_organizations(
 ):
     organizations = (
         db.query(OrganizationProfile)
+        .options(joinedload(OrganizationProfile.user))
         .filter(
             OrganizationProfile.approval_status
             == ReviewStatus.pending
@@ -52,6 +53,8 @@ def list_pending_organizations(
         {
             "user_id": org.user_id,
             "name": org.name,
+            "email": org.user.email,
+            "logo_url": org.logo_url,
             "description": org.description,
             "website": org.website,
             "city": org.city,
@@ -165,6 +168,7 @@ def list_pending_opportunities(
 ):
     opportunities = (
         db.query(Opportunity)
+        .options(joinedload(Opportunity.organization))
         .filter(
             Opportunity.status == ReviewStatus.pending
         )
@@ -176,6 +180,11 @@ def list_pending_opportunities(
         {
             "id": opportunity.id,
             "organization_id": opportunity.organization_id,
+            "organization_name": opportunity.organization.name,
+            "is_online": opportunity.is_online,
+            "requires_application": opportunity.requires_application,
+            "max_team_size": opportunity.max_team_size,
+            "image_url": opportunity.image_url,
             "title": opportunity.title,
             "description": opportunity.description,
             "type": opportunity.type,
@@ -303,7 +312,9 @@ def list_users(
     current_user: User = Depends(get_current_admin),
     db: Session = Depends(get_db)
 ):
-    query = db.query(User)
+    query = db.query(User).options(
+        joinedload(User.student_profile), joinedload(User.organization_profile)
+    )
 
     if role is not None:
         query = query.filter(User.role == role)
@@ -314,12 +325,48 @@ def list_users(
         {
             "id": user.id,
             "email": user.email,
+            "name": (user.student_profile.full_name if user.student_profile else
+                     user.organization_profile.name if user.organization_profile else None),
             "role": user.role,
             "is_active": user.is_active,
             "created_at": user.created_at
         }
         for user in users
     ]
+
+
+# ---------- Read-only account profile for administrators ----------
+
+@router.get("/users/{user_id}/profile")
+def get_user_profile(
+    user_id: int = Path(ge=1),
+    current_user: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    result = {"id": user.id, "email": user.email, "role": user.role,
+              "is_active": user.is_active, "created_at": user.created_at,
+              "profile": None}
+    if user.student_profile is not None:
+        p = user.student_profile
+        result["profile"] = {
+            "name": p.full_name, "university": p.university, "major": p.major,
+            "year_level": p.year_level, "city": p.city, "bio": p.bio,
+            "github_url": p.github_url, "linkedin_url": p.linkedin_url,
+            "photo_url": p.photo_url, "looking_for_team": p.looking_for_team,
+            "skills": sorted(s.name for s in p.skills),
+            "interests": sorted(i.name for i in p.interests),
+        }
+    elif user.organization_profile is not None:
+        p = user.organization_profile
+        result["profile"] = {
+            "name": p.name, "description": p.description, "website": p.website,
+            "city": p.city, "logo_url": p.logo_url,
+            "approval_status": p.approval_status, "rejection_reason": p.rejection_reason,
+        }
+    return result
 
 
 # ---------- Activate or deactivate accounts ----------
