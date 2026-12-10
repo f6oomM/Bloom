@@ -67,6 +67,10 @@ def test_opportunity_cover_is_saved_and_shown(client, db, make_user, login):
                 "description": "x",
                 "type": "workshop",
                 "image_url": url,
+                "city": "Dammam",
+                "start_date": "2027-03-10T00:00:00",
+                "end_date": "2027-03-12T23:59:59",
+                "application_deadline": "2027-03-01T23:59:59",
             },
             headers=h,
         )

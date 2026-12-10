@@ -130,6 +130,8 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [form, setForm] = useState(emptyForm)
+  const [formErrors, setFormErrors] = useState({})
+  const [formError, setFormError] = useState('')
 
   const [portalMode, setPortalMode] = useState('student') // 'student' | 'staff' | 'auth'
   const [studentUser, setStudentUser] = useState(() => {
@@ -241,11 +243,11 @@ function App() {
     try { await api('/auth/logout', 'POST') } catch { /* Clear the local session even if the server is unavailable. */ }
     setSession(null); setOrganizations([]); setOpportunities([]); setUsers([]); setApplications([]); setNotifications([]); setSelected(null); setEditing(null); setForm(emptyForm()); setMessage(''); setLoaded(false); setBusy(false)
   }
-  function navigate(next) { setPage(next); setSelected(null); setMessage(''); if (next === 'Add Opportunity') { setEditing(null); setForm(emptyForm()) } }
-  async function mutate(path, method, body, success, after) {
+  function navigate(next) { setPage(next); setSelected(null); setMessage(''); setFormErrors({}); setFormError(''); if (next === 'Add Opportunity') { setEditing(null); setForm(emptyForm()) } }
+  async function mutate(path, method, body, success, after, onError) {
     setBusy(true); setMessage('')
     try { await api(path, method, body); after?.(); setMessage(success); try { await refresh() } catch (e) { setMessage(success + ' Refresh failed: ' + e.message) } }
-    catch (e) { setMessage(e.message) } finally { setBusy(false) }
+    catch (e) { setMessage(e.message); onError?.(e.message) } finally { setBusy(false) }
   }
   function review(kind, id, status) {
     const reason = status === 'Rejected' ? window.prompt('Enter rejection reason (required, max 255 characters):') : null
@@ -256,16 +258,41 @@ function App() {
   const updateOpp = (id, status) => review('opportunities', id, status)
   function saveOpportunity(e) {
     e.preventDefault()
-    const body = { title: form.title.trim(), description: form.description.trim(), type: form.category, application_deadline: form.deadline ? form.deadline + 'T23:59:59' : null, city: form.city || null, image_url: form.image_url || null, start_date: form.start_date ? form.start_date + 'T00:00:00' : null, end_date: form.end_date ? form.end_date + 'T23:59:59' : null, is_online: form.is_online || false, requires_application: form.requires_application ?? true, max_team_size: form.max_team_size ? Number(form.max_team_size) : null }
-    if (!body.title || !body.description) { setMessage('Please complete all required fields.'); return }
-    if (body.start_date && body.end_date && body.end_date < body.start_date) { setMessage('End date cannot be before the start date.'); return }
-    if (body.start_date && body.application_deadline && body.application_deadline > body.start_date) { setMessage('The application deadline must be on or before the start date.'); return }
-    mutate(editing === null ? '/organizations/opportunities' : `/organizations/me/opportunities/${editing}`, editing === null ? 'POST' : 'PUT', body, 'Opportunity submitted for admin review.', () => { setEditing(null); setForm(emptyForm()); setPage('My Opportunities') })
+    setMessage(''); setFormError('')
+    const errors = {}
+    if (!form.title.trim()) errors.title = 'Opportunity title is required.'
+    else if (form.title.trim().length > 200) errors.title = 'Title must not exceed 200 characters.'
+    if (!form.description.trim()) errors.description = 'Description is required.'
+    if (!form.is_online && !form.city.trim()) errors.city = 'City is required for an in-person opportunity.'
+    if (!form.start_date) errors.start_date = 'Start date is required.'
+    if (!form.end_date) errors.end_date = 'End date is required.'
+    else if (form.start_date && form.end_date < form.start_date) errors.end_date = 'End date cannot be before the start date.'
+    if (!form.deadline) errors.deadline = 'Application deadline is required.'
+    else if (form.start_date && form.deadline > form.start_date) errors.deadline = 'Application deadline must be on or before the start date.'
+    if (form.max_team_size && (!Number.isInteger(Number(form.max_team_size)) || Number(form.max_team_size) < 1 || Number(form.max_team_size) > 100)) errors.max_team_size = 'Team size must be a whole number from 1 to 100.'
+    setFormErrors(errors)
+    if (Object.keys(errors).length) { setFormError('Please correct the highlighted fields before submitting.'); return }
+    const body = { title: form.title.trim(), description: form.description.trim(), type: form.category, application_deadline: form.deadline + (form.deadline === form.start_date ? 'T00:00:00' : 'T23:59:59'), city: form.city.trim() || null, image_url: form.image_url || null, start_date: form.start_date + 'T00:00:00', end_date: form.end_date + 'T23:59:59', is_online: form.is_online || false, requires_application: form.requires_application ?? true, max_team_size: form.max_team_size ? Number(form.max_team_size) : null }
+    mutate(editing === null ? '/organizations/opportunities' : `/organizations/me/opportunities/${editing}`, editing === null ? 'POST' : 'PUT', body, 'Opportunity submitted for admin review.', () => { setEditing(null); setForm(emptyForm()); setFormErrors({}); setFormError(''); setPage('My Opportunities') }, setFormError)
+  }
+  function opportunityFieldError(key) {
+    return formErrors[key] && <p role="alert" className="-mt-3 mb-4 text-sm text-red-700">{formErrors[key]}</p>
+  }
+  function applicationsClosed(opp) {
+    if (!opp.application_deadline) return false
+    const value = opp.application_deadline
+    const timestamp = Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : value + 'Z')
+    return Number.isFinite(timestamp) && timestamp <= Date.now()
+  }
+  function closeOpportunity(id) {
+    if (window.confirm('Close applications for this opportunity? Existing applications will be kept.')) {
+      mutate(`/organizations/me/opportunities/${id}/close`, 'PATCH', null, 'Applications closed successfully.')
+    }
   }
   function startEdit(item) {
     setEditing(item.id)
     setForm({ ...emptyForm(), title: item.title, description: item.description, category: item.type, deadline: date(item.application_deadline), city: item.city || '', start_date: date(item.start_date), end_date: date(item.end_date), is_online: !!item.is_online, requires_application: item.requires_application ?? true, max_team_size: item.max_team_size ?? '', image_url: item.image_url || '' })
-    setPage('Add Opportunity'); setMessage('')
+    setPage('Add Opportunity'); setMessage(''); setFormErrors({}); setFormError('')
   }
   function deleteOpportunity(id) { if (window.confirm('Delete this opportunity?')) mutate(`/organizations/me/opportunities/${id}`, 'DELETE', null, 'Opportunity deleted.') }
   function updateUser(id, status) { mutate(`/admin/users/${id}/status`, 'PATCH', { is_active: status === 'Active' }, 'User account updated.') }
@@ -660,7 +687,7 @@ function App() {
         )}
 
         {loaded && role === 'Organization' && page === 'Add Opportunity' && (
-          <form onSubmit={saveOpportunity} className="max-w-2xl rounded-xl bg-white p-6 shadow-sm">
+          <form noValidate onSubmit={saveOpportunity} className="max-w-2xl rounded-xl bg-white p-6 shadow-sm">
             <h2 className="mb-6 text-xl font-bold">
               {editing !== null ? 'Edit Opportunity' : 'Create New Opportunity'}
             </h2>
@@ -671,9 +698,11 @@ function App() {
               onChange={e => setForm({ ...form, title: e.target.value })}
               className="mb-5 w-full rounded-lg border border-gray-200 p-3"
               placeholder="Enter opportunity title"
+              maxLength={200}
               required
             />
 
+            {opportunityFieldError('title')}
             <label className="mb-2 block font-medium">Category</label>
             <select
               value={form.category}
@@ -693,17 +722,21 @@ function App() {
               required
             />
 
+            {opportunityFieldError('description')}
             <label className="mb-2 block font-medium">Application Deadline</label>
             <input
               type="date"
               lang="en-US"
         
               value={form.deadline}
+              max={form.start_date || undefined}
               onChange={e => setForm({ ...form, deadline: e.target.value })}
               className="mb-5 w-full rounded-lg border border-gray-200 p-3"
               required
             />
 
+            {opportunityFieldError('deadline')}
+            <p className="-mt-2 mb-4 text-xs text-gray-500">If the deadline is the start date, applications close at the start of that day.</p>
             <label className="mb-2 block font-medium">Cover Picture (optional)</label>
             {form.image_url && (
               <img src={imageSrc(form.image_url)} alt="Cover preview" className="mb-3 h-40 w-full rounded-lg object-cover" />
@@ -718,7 +751,7 @@ function App() {
                   e.target.value = ''
                   if (!file) return
                   try { setMessage(''); const url = await uploadImage(file, session.access_token); setForm(f => ({ ...f, image_url: url })) }
-                  catch (err) { setMessage(err.message) }
+                  catch (err) { setFormError(err.message) }
                 }}
                 className="text-sm"
               />
@@ -734,6 +767,7 @@ function App() {
               maxLength={100}
             />
 
+            {opportunityFieldError('city')}
             <div className="mb-5 grid grid-cols-2 gap-4">
               <div>
                 <label className="mb-2 block font-medium">Start Date</label>
@@ -744,6 +778,7 @@ function App() {
                   onChange={e => setForm({ ...form, start_date: e.target.value })}
                   className="w-full rounded-lg border border-gray-200 p-3"
                 />
+                {formErrors.start_date && <p role="alert" className="mt-1 text-sm text-red-700">{formErrors.start_date}</p>}
               </div>
               <div>
                 <label className="mb-2 block font-medium">End Date</label>
@@ -755,6 +790,7 @@ function App() {
                   onChange={e => setForm({ ...form, end_date: e.target.value })}
                   className="w-full rounded-lg border border-gray-200 p-3"
                 />
+                {formErrors.end_date && <p role="alert" className="mt-1 text-sm text-red-700">{formErrors.end_date}</p>}
               </div>
             </div>
 
@@ -787,6 +823,8 @@ function App() {
               placeholder="Leave empty if not a team event"
             />
 
+            {opportunityFieldError('max_team_size')}
+            {formError && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{formError}</p>}
             <button disabled={busy} type="submit" className={pink}>
               {editing !== null ? 'Save Changes' : 'Submit Opportunity'}
             </button>
@@ -830,10 +868,11 @@ function App() {
                   <td className="p-4">{opp.title}</td>
                   <td className="p-4">{opp.category}</td>
                   <td className="p-4">{opp.deadline}</td>
-                  <td className="p-4"><Status value={opp.status} /></td>
+                  <td className="p-4"><Status value={opp.status} />{opp.status === 'Approved' && opp.requires_application && applicationsClosed(opp) && <p className="mt-1 text-xs text-gray-500">Applications closed</p>}</td>
                   <td className="p-4">
                     <div className="flex gap-2">
                       <button disabled={busy} className={pink} onClick={() => startEdit(opp)}>Edit</button>
+                      {opp.status === 'Approved' && opp.requires_application && !applicationsClosed(opp) && <button disabled={busy} className={pink} onClick={() => closeOpportunity(opp.id)}>Close applications</button>}
                       <button disabled={busy} className={red} onClick={() => deleteOpportunity(opp.id)}>Delete</button>
                     </div>
                   </td>

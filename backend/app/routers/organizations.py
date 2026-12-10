@@ -34,7 +34,7 @@ class OrganizationResponse(BaseModel):
 
 # ---------- Organization opportunity creation ----------
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pydantic import Field
 from ..models import Opportunity, OpportunityType
 
@@ -67,26 +67,24 @@ from fastapi import HTTPException
 
 
 def validate_opportunity_dates(data: OpportunityCreate):
-    if (
-        data.start_date is not None
-        and data.end_date is not None
-        and data.end_date < data.start_date
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="End date cannot be earlier than start date"
-        )
-
-    if (
-        data.application_deadline is not None
-        and data.start_date is not None
-        and data.application_deadline > data.start_date
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="Application deadline cannot be after start date"
-        )
-
+    # The database and existing application checks use naive UTC timestamps.
+    for field in ("start_date", "end_date", "application_deadline"):
+        value = getattr(data, field)
+        if value is None:
+            raise HTTPException(status_code=422, detail=f"{field.replace('_', ' ').capitalize()} is required")
+        if value.tzinfo is not None:
+            setattr(data, field, value.astimezone(timezone.utc).replace(tzinfo=None))
+    if data.end_date < data.start_date:
+        raise HTTPException(status_code=422, detail="End date cannot be earlier than start date")
+    if data.application_deadline > data.start_date:
+        raise HTTPException(status_code=422, detail="Application deadline cannot be after start date")
+    data.title = data.title.strip()
+    data.description = data.description.strip()
+    data.city = data.city.strip() or None if data.city else None
+    if not data.title or not data.description:
+        raise HTTPException(status_code=422, detail="Title and description are required")
+    if not data.is_online and not data.city:
+        raise HTTPException(status_code=422, detail="City is required for an in-person opportunity")
 
 
 # ---------- Create opportunity endpoint ----------
@@ -248,6 +246,32 @@ def update_my_opportunity(
         "opportunity_id": opportunity.id,
         "status": opportunity.status
     }
+
+
+# ---------- Close applications without deleting the opportunity ----------
+
+@router.patch("/me/opportunities/{opportunity_id}/close")
+def close_my_opportunity(
+    opportunity_id: int = Path(ge=1),
+    current_user: User = Depends(get_current_organization),
+    db: Session = Depends(get_db),
+):
+    organization = db.get(OrganizationProfile, current_user.id)
+    if organization is None or organization.approval_status != ReviewStatus.approved:
+        raise HTTPException(status_code=403, detail="Organization is not approved")
+    opportunity = db.get(Opportunity, opportunity_id)
+    if opportunity is None or opportunity.organization_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+    if opportunity.status != ReviewStatus.approved:
+        raise HTTPException(status_code=409, detail="Only approved opportunities can be closed")
+    if not opportunity.requires_application:
+        raise HTTPException(status_code=409, detail="This opportunity does not accept applications")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if opportunity.application_deadline is None or opportunity.application_deadline > now:
+        opportunity.application_deadline = now
+        db.commit()
+        db.refresh(opportunity)
+    return {"message": "Applications closed successfully", "application_deadline": opportunity.application_deadline}
 
 
 # ---------- Delete an organization's opportunity ----------
