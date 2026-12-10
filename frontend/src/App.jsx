@@ -21,6 +21,97 @@ async function request(path, token, method = 'GET', body) {
   if (!response.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : data?.detail ? JSON.stringify(data.detail) : `Request failed (${response.status})`)
   return data
 }
+function OrganizationProfilePage({ session }) {
+  const [profile, setProfile] = useState(null)
+  const [draft, setDraft] = useState(null)
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+  const token = session.access_token
+  const fieldClass = 'mt-2 w-full rounded-lg border border-gray-200 p-3 disabled:bg-gray-50 disabled:text-gray-600'
+  const primary = 'rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50'
+  const secondary = 'rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50'
+  const toDraft = p => ({ name: p.name || '', description: p.description || '', website: p.website || '', city: p.city || '', logo_url: p.logo_url || '' })
+
+  useEffect(() => {
+    let active = true
+    setBusy(true)
+    request('/organizations/me/profile', token)
+      .then(p => { if (active) { setProfile(p); setDraft(toDraft(p)); setError('') } })
+      .catch(e => { if (active) setError(e.message) })
+      .finally(() => { if (active) setBusy(false) })
+    return () => { active = false }
+  }, [token])
+
+  const approved = profile?.approval_status === 'approved'
+  const canEdit = approved && editing && !busy
+  const change = (key, value) => setDraft(d => ({ ...d, [key]: value }))
+
+  async function save(e) {
+    e.preventDefault()
+    if (!canEdit) return
+    setError(''); setSuccess('')
+    if (draft.name.trim().length < 2) { setError('Organization name must contain at least 2 characters.'); return }
+    setBusy(true)
+    try {
+      const body = { name: draft.name.trim(), description: draft.description.trim() || null, website: draft.website.trim() || null, city: draft.city.trim() || null, logo_url: draft.logo_url || null }
+      const updated = await request('/organizations/me/profile', token, 'PUT', body)
+      setProfile(updated); setDraft(toDraft(updated)); setEditing(false); setSuccess('Organization profile updated successfully.')
+    } catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+
+  async function pickLogo(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !canEdit) return
+    setBusy(true); setError(''); setSuccess('')
+    try { change('logo_url', await uploadImage(file, token)) }
+    catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+
+  return (
+    <section className="max-w-2xl rounded-xl bg-white p-6 shadow-sm">
+      <h2 className="mb-5 text-xl font-bold">Organization Profile</h2>
+      {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {success && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{success}</p>}
+      {!profile && busy && <p className="text-gray-500">Loading profile...</p>}
+      {!profile && !busy && <button className={secondary} onClick={async () => {
+        setBusy(true); setError('')
+        try { const p = await request('/organizations/me/profile', token); setProfile(p); setDraft(toDraft(p)) }
+        catch (e) { setError(e.message) } finally { setBusy(false) }
+      }}>Retry loading profile</button>}
+      {profile && draft && (
+        <form onSubmit={save} className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-4">
+              {draft.logo_url ? <img src={imageSrc(draft.logo_url)} alt="Organization logo" className="h-20 w-20 rounded-xl border border-gray-100 object-contain" /> : <div className="flex h-20 w-20 items-center justify-center rounded-xl bg-emerald-100 text-2xl font-bold text-emerald-800">{profile.name?.charAt(0)?.toUpperCase() || 'O'}</div>}
+              <div><p className="font-semibold text-gray-800">{profile.name}</p><p className="text-sm text-gray-500">Approval status: {titleCase(profile.approval_status)}</p></div>
+            </div>
+            {approved && !editing && <button type="button" className={primary} disabled={busy} onClick={() => { setEditing(true); setError(''); setSuccess('') }}>Edit Profile</button>}
+          </div>
+          {!approved && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Your organization must be approved before you can edit its profile.</p>}
+          {editing && approved && <div>
+            <label className="block font-medium" htmlFor="org-logo">Organization Logo</label>
+            <div className="mt-2 flex flex-wrap items-center gap-3"><input id="org-logo" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={pickLogo} className="text-sm" />
+            {draft.logo_url && <button type="button" disabled={busy} onClick={() => change('logo_url', '')} className="text-sm underline">Remove</button>}</div>
+            <p className="mt-1 text-xs text-gray-500">JPG, PNG or WEBP, up to 2 MB.</p>
+          </div>}
+          <label className="block font-medium">Organization Name<input className={fieldClass} value={draft.name} onChange={e => change('name', e.target.value)} required minLength={2} maxLength={150} disabled={!canEdit} /></label>
+          <label className="block font-medium">Contact / Account Email<input className={fieldClass} type="email" value={profile.email || session.email || ''} readOnly disabled /><span className="mt-1 block text-xs font-normal text-gray-500">The account email is used to sign in and cannot be changed here.</span></label>
+          <label className="block font-medium">City<input className={fieldClass} value={draft.city} maxLength={100} onChange={e => change('city', e.target.value)} disabled={!canEdit} /></label>
+          <label className="block font-medium">Website<input className={fieldClass} type="url" placeholder="https://example.com" value={draft.website} maxLength={255} onChange={e => change('website', e.target.value)} disabled={!canEdit} /></label>
+          <label className="block font-medium">Description<textarea className={fieldClass} rows={4} value={draft.description} onChange={e => change('description', e.target.value)} disabled={!canEdit} /></label>
+          {editing && approved && <div className="flex flex-wrap gap-3">
+            <button type="submit" className={primary} disabled={busy}>{busy ? 'Saving...' : 'Save Changes'}</button>
+            <button type="button" className={secondary} disabled={busy} onClick={() => { setDraft(toDraft(profile)); setEditing(false); setError(''); setSuccess('') }}>Cancel</button>
+          </div>}
+        </form>
+      )}
+    </section>
+  )
+}
+
 function App() {
   const [session, setSession] = useState(null)
   const [email, setEmail] = useState('')
@@ -65,7 +156,7 @@ function App() {
   }
 
   const adminPages = ['Dashboard', 'Organizations', 'Opportunities', 'Users', 'Notifications']
-  const orgPages = ['Dashboard', 'Add Opportunity', 'My Opportunities', 'Applications', 'Notifications']
+  const orgPages = ['Dashboard', 'Profile', 'Add Opportunity', 'My Opportunities', 'Applications', 'Notifications']
   const pendingOrgs = organizations
   const pendingOpps = opportunities.filter(x => x.status === 'Pending')
   const myOpps = opportunities
@@ -562,6 +653,10 @@ function App() {
             <Stat label="Approved Opportunities" value={myOpps.filter(x => x.status === 'Approved').length} />
             <Stat label="Applications" value={applications.filter(a => myOpps.some(o => o.title === a.opportunity)).length} />
           </div>
+        )}
+
+        {loaded && role === 'Organization' && page === 'Profile' && (
+          <OrganizationProfilePage key={session.access_token} session={session} />
         )}
 
         {loaded && role === 'Organization' && page === 'Add Opportunity' && (

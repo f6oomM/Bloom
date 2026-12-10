@@ -530,10 +530,25 @@ class OrganizationProfileUpdate(BaseModel):
     city: str | None = Field(default=None, max_length=100)
     logo_url: str | None = Field(default=None, max_length=255)
 
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value):
+        if value is not None:
+            value = value.strip()
+            if len(value) < 2:
+                raise ValueError("Organization name must contain at least 2 characters.")
+        return value
+
+    @field_validator("logo_url")
+    @classmethod
+    def validate_logo(cls, value):
+        return check_image_url(value)
+
 
 def _profile_json(org):
     return {
         "user_id": org.user_id,
+        "email": org.user.email,
         "name": org.name,
         "description": org.description,
         "website": org.website,
@@ -572,6 +587,9 @@ def update_my_organization_profile(
             status_code=404,
             detail="Organization profile not found"
         )
+
+    if org.approval_status != ReviewStatus.approved:
+        raise HTTPException(status_code=403, detail="Your organization must be approved before you can update its profile.")
 
     for field, value in data.model_dump(exclude_unset=True).items():
         if field == "name" and value is None:
