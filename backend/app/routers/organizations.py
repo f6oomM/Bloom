@@ -4,6 +4,8 @@
 Owner: Ghofrane.
 """
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, field_validator
 from ..image_url import check_image_url
@@ -590,6 +592,8 @@ def mark_my_notification_as_read(
 
 class OrganizationProfileUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=150)
+    industry: str | None = Field(default=None, max_length=100)
+    contact_email: str | None = Field(default=None, max_length=255)
     description: str | None = None
     website: str | None = Field(default=None, max_length=255)
     city: str | None = Field(default=None, max_length=100)
@@ -604,6 +608,26 @@ class OrganizationProfileUpdate(BaseModel):
                 raise ValueError("Organization name must contain at least 2 characters.")
         return value
 
+    @field_validator("industry")
+    @classmethod
+    def validate_industry(cls, value):
+        if value is None:
+            return None
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Industry must contain at least 2 characters.")
+        return value
+
+    @field_validator("contact_email")
+    @classmethod
+    def validate_contact_email(cls, value):
+        if value is None:
+            return None
+        value = value.strip()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+            raise ValueError("Please enter a valid contact email address.")
+        return value
+
     @field_validator("logo_url")
     @classmethod
     def validate_logo(cls, value):
@@ -614,6 +638,8 @@ def _profile_json(org):
     return {
         "user_id": org.user_id,
         "email": org.user.email,
+        "industry": org.industry,
+        "contact_email": org.contact_email or org.user.email,
         "name": org.name,
         "description": org.description,
         "website": org.website,

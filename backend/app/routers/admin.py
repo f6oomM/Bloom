@@ -54,6 +54,8 @@ def list_pending_organizations(
             "user_id": org.user_id,
             "name": org.name,
             "email": org.user.email,
+            "industry": org.industry,
+            "contact_email": org.contact_email or org.user.email,
             "logo_url": org.logo_url,
             "description": org.description,
             "website": org.website,
@@ -363,6 +365,7 @@ def get_user_profile(
         p = user.organization_profile
         result["profile"] = {
             "name": p.name, "description": p.description, "website": p.website,
+            "industry": p.industry, "contact_email": p.contact_email or user.email,
             "city": p.city, "logo_url": p.logo_url,
             "approval_status": p.approval_status, "rejection_reason": p.rejection_reason,
         }

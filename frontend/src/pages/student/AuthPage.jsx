@@ -83,7 +83,7 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities, initial
           method: "POST",
           body: JSON.stringify({
             organization_name: fullName.trim(),
-            industry: universityOrIndustry.trim() || "Technology",
+            industry: universityOrIndustry.trim(),
             contact_email: regEmail.trim(),
             password: regPassword,
           }),
@@ -336,6 +336,9 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities, initial
                   <input
                     type="text"
                     value={universityOrIndustry}
+                    required={role === "organization"}
+                    minLength={role === "organization" ? 2 : undefined}
+                    maxLength={role === "organization" ? 100 : 150}
                     onChange={(e) => setUniversityOrIndustry(e.target.value)}
                     placeholder={
                       role === "student" ? "University" : "e.g., Technology"

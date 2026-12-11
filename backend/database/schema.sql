@@ -71,6 +71,8 @@ CREATE TABLE student_skills (
 CREATE TABLE organization_profiles (
   user_id          INT PRIMARY KEY,
   name             VARCHAR(150) NOT NULL,
+  industry         VARCHAR(100) NULL,
+  contact_email    VARCHAR(255) NULL,
   description      TEXT,
   website          VARCHAR(255),
   city             VARCHAR(100),

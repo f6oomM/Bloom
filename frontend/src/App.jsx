@@ -32,7 +32,7 @@ function OrganizationProfilePage({ session, approvalStatus }) {
   const fieldClass = 'mt-2 w-full rounded-lg border border-gray-200 p-3 disabled:bg-gray-50 disabled:text-gray-600'
   const primary = 'rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50'
   const secondary = 'rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50'
-  const toDraft = p => ({ name: p.name || '', description: p.description || '', website: p.website || '', city: p.city || '', logo_url: p.logo_url || '' })
+  const toDraft = p => ({ name: p.name || '', industry: p.industry || '', contact_email: p.contact_email || p.email || '', description: p.description || '', website: p.website || '', city: p.city || '', logo_url: p.logo_url || '' })
 
   useEffect(() => {
     let active = true
@@ -55,7 +55,7 @@ function OrganizationProfilePage({ session, approvalStatus }) {
     if (draft.name.trim().length < 2) { setError('Organization name must contain at least 2 characters.'); return }
     setBusy(true)
     try {
-      const body = { name: draft.name.trim(), description: draft.description.trim() || null, website: draft.website.trim() || null, city: draft.city.trim() || null, logo_url: draft.logo_url || null }
+      const body = { name: draft.name.trim(), industry: draft.industry.trim() || null, contact_email: draft.contact_email.trim(), description: draft.description.trim() || null, website: draft.website.trim() || null, city: draft.city.trim() || null, logo_url: draft.logo_url || null }
       const updated = await request('/organizations/me/profile', token, 'PUT', body)
       setProfile(updated); setDraft(toDraft(updated)); setEditing(false); setSuccess('Organization profile updated successfully.')
     } catch (e) { setError(e.message) } finally { setBusy(false) }
@@ -98,7 +98,9 @@ function OrganizationProfilePage({ session, approvalStatus }) {
             <p className="mt-1 text-xs text-gray-500">JPG, PNG or WEBP, up to 2 MB.</p>
           </div>}
           <label className="block font-medium">Organization Name<input className={fieldClass} value={draft.name} onChange={e => change('name', e.target.value)} required minLength={2} maxLength={150} disabled={!canEdit} /></label>
-          <label className="block font-medium">Contact / Account Email<input className={fieldClass} type="email" value={profile.email || session.email || ''} readOnly disabled /><span className="mt-1 block text-xs font-normal text-gray-500">The account email is used to sign in and cannot be changed here.</span></label>
+          <label className="block font-medium">Account Email<input className={fieldClass} type="email" value={profile.email || session.email || ''} readOnly disabled /><span className="mt-1 block text-xs font-normal text-gray-500">The account email is used to sign in and cannot be changed here.</span></label>
+          <label className="block font-medium">Industry<input className={fieldClass} value={draft.industry} maxLength={100} onChange={e => change('industry', e.target.value)} disabled={!canEdit} /></label>
+          <label className="block font-medium">Contact Email<input className={fieldClass} type="email" required value={draft.contact_email} maxLength={255} onChange={e => change('contact_email', e.target.value)} disabled={!canEdit} /><span className="mt-1 block text-xs font-normal text-gray-500">Changing this address does not change your login email.</span></label>
           <label className="block font-medium">City<input className={fieldClass} value={draft.city} maxLength={100} onChange={e => change('city', e.target.value)} disabled={!canEdit} /></label>
           <label className="block font-medium">Website<input className={fieldClass} type="url" placeholder="https://example.com" value={draft.website} maxLength={255} onChange={e => change('website', e.target.value)} disabled={!canEdit} /></label>
           <label className="block font-medium">Description<textarea className={fieldClass} rows={4} value={draft.description} onChange={e => change('description', e.target.value)} disabled={!canEdit} /></label>
@@ -686,7 +688,9 @@ function App() {
               <div id="admin-review-details" tabIndex={-1} className="mt-6 rounded-xl bg-white p-6 shadow-sm">
                 <h2 className="text-xl font-bold">Organization Details</h2>
                 <p className="mt-4">Name: {selected.name}</p>
-                <p className="mt-2">Email: {selected.email || '—'}</p>
+                <p className="mt-2">Account Email: {selected.email || '—'}</p>
+                <p className="mt-2">Industry: {selected.industry || '—'}</p>
+                <p className="mt-2">Contact Email: {selected.contact_email || '—'}</p>
                 <p className="mt-2">Registered: {date(selected.created_at) || '—'}</p>
                 {selected.logo_url && <img className="mt-3 h-20 w-20 rounded-lg object-contain" src={imageSrc(selected.logo_url)} alt="Organization logo" />}
                 <p className="mt-2">Website: {selected.website || "—"}</p>
@@ -792,7 +796,7 @@ function App() {
                 <p className="mt-2">Interests: {selected.profile.interests?.join(', ') || '—'}</p>
               </> : <>
                 {selected.profile.logo_url && <img className="mt-3 h-20 w-20 rounded-lg object-contain" src={imageSrc(selected.profile.logo_url)} alt="Organization logo" />}
-                {[[ 'City','city'], ['Website','website'], ['Description','description'], ['Approval status','approval_status'], ['Rejection reason','rejection_reason']].map(([label, key]) => <p key={key} className="mt-2 break-words">{label}: {selected.profile[key] ?? '—'}</p>)}
+                {[[ 'Industry','industry'], ['Contact Email','contact_email'], ['City','city'], ['Website','website'], ['Description','description'], ['Approval status','approval_status'], ['Rejection reason','rejection_reason']].map(([label, key]) => <p key={key} className="mt-2 break-words">{label}: {selected.profile[key] ?? '—'}</p>)}
               </>)}
               <button className="mt-5 rounded-lg bg-gray-200 px-4 py-2" onClick={() => setSelected(null)}>Close</button>
             </div>
