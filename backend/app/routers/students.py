@@ -670,6 +670,9 @@ def create_team(
         db, data.opportunity_id
     )
 
+    if opportunity.type != models.OpportunityType.hackathon and (opportunity.max_team_size or 0) < 2:
+        raise HTTPException(status_code=400, detail="This opportunity does not support teams.")
+
     if opportunity.max_team_size is not None:
         if data.max_members > opportunity.max_team_size:
             raise HTTPException(
