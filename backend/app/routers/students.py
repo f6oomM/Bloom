@@ -291,6 +291,25 @@ def withdraw_application(
         "status": application.status.value
     }
 
+@router.get("/opportunities/{opportunity_id}/action-state")
+def get_opportunity_action_state(
+    opportunity_id: int,
+    current_user: models.User = Depends(require_roles(models.UserRole.student)),
+    db: Session = Depends(get_db),
+):
+    get_student_profile(db, current_user.id)
+    get_approved_opportunity(db, opportunity_id)
+    application = db.query(models.Application.id).filter(
+        models.Application.student_id == current_user.id,
+        models.Application.opportunity_id == opportunity_id,
+    ).first()
+    saved = db.query(models.SavedEvent.id).filter(
+        models.SavedEvent.student_id == current_user.id,
+        models.SavedEvent.opportunity_id == opportunity_id,
+    ).first()
+    return {"already_applied": application is not None, "already_saved": saved is not None}
+
+
 @router.post("/applications", status_code=status.HTTP_201_CREATED)
 def apply_to_opportunity(
     data: ApplicationCreate,
