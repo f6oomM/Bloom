@@ -136,6 +136,7 @@ export default function OpportunitiesPage({ onSelectOpportunity }) {
   const [loading, setLoading] = useState(true);
 
   // Filter states
+  const [search, setSearch] = useState("");
   const [selectedTypes, setSelectedTypes] = useState([]);
   const [selectedCity, setSelectedCity] = useState("");
   const [selectedInterest, setSelectedInterest] = useState("");
@@ -147,6 +148,7 @@ export default function OpportunitiesPage({ onSelectOpportunity }) {
     setLoading(true);
     try {
       const params = new URLSearchParams();
+      if (search.trim()) params.set("search", search.trim());
       if (selectedCity) params.set("city", selectedCity);
       if (selectedInterest) params.set("interest", selectedInterest);
       // Backend supports single `type` query parameter; if 1 is selected, pass it to API
@@ -174,7 +176,11 @@ export default function OpportunitiesPage({ onSelectOpportunity }) {
         const matchesInterest =
           !selectedInterest ||
           (item.interests && item.interests.includes(selectedInterest));
-        return matchesCity && matchesType && matchesInterest;
+        const keyword = search.trim().toLowerCase();
+        const matchesSearch = !keyword || [item.title, item.description].some(
+          (value) => String(value || "").toLowerCase().includes(keyword)
+        );
+        return matchesCity && matchesType && matchesInterest && matchesSearch;
       });
       setOpportunities(filtered);
       setCurrentPage(1);
@@ -214,6 +220,24 @@ export default function OpportunitiesPage({ onSelectOpportunity }) {
         {/* Filters Sidebar */}
         <aside className="lg:col-span-3 rounded-xl border border-slate-300 bg-white p-5 self-start">
           <h2 className="text-base font-bold text-slate-900">Filters</h2>
+
+          <div className="mt-4">
+            <label htmlFor="opportunity-search" className="block text-xs font-semibold text-slate-800 mb-1.5">
+              Search
+            </label>
+            <input
+              id="opportunity-search"
+              type="search"
+              value={search}
+              maxLength={100}
+              placeholder="Search opportunities"
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") fetchOpportunities();
+              }}
+              className="w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-800 focus:border-slate-700 focus:bg-white focus:outline-none"
+            />
+          </div>
 
           <div className="mt-4">
             <p className="text-xs font-semibold text-slate-800">Type</p>

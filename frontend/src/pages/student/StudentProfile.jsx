@@ -1,12 +1,9 @@
 import { useEffect, useState } from "react";
 import {
-  apiRequest,
+  accountRequest,
+  assertActiveSession,
   imageSrc,
   uploadImage,
-  getAccountData,
-  getStoredUser,
-  isDemoToken,
-  saveAccountData,
 } from "../../services/api";
 
 const EMPTY_PROFILE = {
@@ -23,18 +20,13 @@ const EMPTY_PROFILE = {
 };
 
 export default function StudentProfile({ studentUser, onProfileUpdated }) {
-  const activeUser = studentUser || getStoredUser();
-  const savedAccount = getAccountData(activeUser);
-  const savedProfile = savedAccount.profile;
-
-  const [form, setForm] = useState({
-    ...EMPTY_PROFILE,
-    full_name: activeUser?.full_name || "",
-    university: activeUser?.university || "",
-    ...(savedProfile || {}),
-  });
-  const [interests, setInterests] = useState(savedAccount.interests || []);
-  const [skills, setSkills] = useState(savedAccount.skills || []);
+  const activeUser = studentUser;
+  const [form, setForm] = useState({ ...EMPTY_PROFILE });
+  const [interests, setInterests] = useState([]);
+  const [skills, setSkills] = useState([]);
+  const [profileReady, setProfileReady] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [reloadCount, setReloadCount] = useState(0);
 
   const [newInterest, setNewInterest] = useState("");
   const [addingInterest, setAddingInterest] = useState(false);
@@ -46,58 +38,28 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
   const [feedback, setFeedback] = useState({ type: "", text: "" });
 
   useEffect(() => {
-    const currentAccount = getAccountData(activeUser);
-    if (currentAccount.profile) {
-      setForm({ ...EMPTY_PROFILE, ...currentAccount.profile });
-    } else {
-      setForm({
-        ...EMPTY_PROFILE,
-        full_name: activeUser?.full_name || "",
-        university: activeUser?.university || "",
-      });
-    }
-    setInterests(currentAccount.interests || []);
-    setSkills(currentAccount.skills || []);
-  }, [activeUser?.email, activeUser?.user_id, activeUser?.full_name, activeUser?.university]);
-
-  useEffect(() => {
-    if (isDemoToken()) return;
-
     let active = true;
-    apiRequest("/students/me/profile")
-      .then((data) => {
+    setProfileReady(false);
+    setLoadError("");
+    accountRequest(activeUser, "/students/me/profile")
+      .then(data => {
         if (!active) return;
-        const loadedForm = {
-          full_name: data.full_name || "",
-          university: data.university || "",
-          major: data.major || "",
-          year_level: data.year_level ?? "",
-          city: data.city || "",
-          bio: data.bio || "",
-          github_url: data.github_url || "",
-          linkedin_url: data.linkedin_url || "",
-          photo_url: data.photo_url || "",
+        if (data.user_id !== activeUser.user_id) throw new Error("Profile identity does not match your account.");
+        setForm({
+          full_name: data.full_name || "", university: data.university || "",
+          major: data.major || "", year_level: data.year_level ?? "",
+          city: data.city || "", bio: data.bio || "", github_url: data.github_url || "",
+          linkedin_url: data.linkedin_url || "", photo_url: data.photo_url || "",
           looking_for_team: Boolean(data.looking_for_team),
-        };
-        setForm(loadedForm);
-        const loadedSkills = Array.isArray(data.skills) ? data.skills : [];
-        const loadedInterests = Array.isArray(data.interests) ? data.interests : [];
-        setSkills(loadedSkills);
-        setInterests(loadedInterests);
-        saveAccountData(
-          { profile: loadedForm, skills: loadedSkills, interests: loadedInterests },
-          activeUser
-        );
+        });
+        setSkills(Array.isArray(data.skills) ? data.skills : []);
+        setInterests(Array.isArray(data.interests) ? data.interests : []);
+        setProfileReady(true);
         if (data.full_name) onProfileUpdated?.(data.full_name);
       })
-      .catch(() => {
-        // Keep starter profile if backend is offline or token is demo-only
-      });
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeUser?.email, activeUser?.user_id]);
+      .catch(err => { if (active) setLoadError(err.message); });
+    return () => { active = false; };
+  }, [activeUser, reloadCount]);
 
   const [photoBusy, setPhotoBusy] = useState(false);
 
@@ -108,20 +70,10 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
     setFeedback({ type: "", text: "" });
     setPhotoBusy(true);
     try {
-      if (isDemoToken()) {
-        // Offline demo: keep a small copy in this browser only.
-        if (file.size > 500 * 1024) throw new Error("In demo mode the picture must be under 500 KB.");
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.onerror = () => reject(new Error("Could not read the picture."));
-          reader.readAsDataURL(file);
-        });
-        setForm((prev) => ({ ...prev, photo_url: dataUrl }));
-      } else {
-        const url = await uploadImage(file);
-        setForm((prev) => ({ ...prev, photo_url: url }));
-      }
+      const token = assertActiveSession(activeUser);
+      const url = await uploadImage(file, token);
+      assertActiveSession(activeUser);
+      setForm(prev => ({ ...prev, photo_url: url }));
       setFeedback({ type: "success", text: "Photo selected. Click Save changes to keep it." });
     } catch (err) {
       setFeedback({ type: "error", text: err.message });
@@ -140,7 +92,7 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
     if (trimmed && !interests.includes(trimmed)) {
       const next = [...interests, trimmed];
       setInterests(next);
-      saveAccountData({ interests: next }, activeUser);
+
     }
     setNewInterest("");
     setAddingInterest(false);
@@ -149,7 +101,7 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
   const handleRemoveInterest = (tag) => {
     const next = interests.filter((i) => i !== tag);
     setInterests(next);
-    saveAccountData({ interests: next }, activeUser);
+
   };
 
   const handleAddSkill = (e) => {
@@ -158,7 +110,7 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
     if (trimmed && !skills.includes(trimmed)) {
       const next = [...skills, trimmed];
       setSkills(next);
-      saveAccountData({ skills: next }, activeUser);
+
     }
     setNewSkill("");
     setAddingSkill(false);
@@ -167,39 +119,12 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
   const handleRemoveSkill = (tag) => {
     const next = skills.filter((s) => s !== tag);
     setSkills(next);
-    saveAccountData({ skills: next }, activeUser);
-  };
 
-  const saveLocally = (payload) => {
-    const formToStore = {
-      full_name: payload.full_name || "",
-      university: payload.university || "",
-      major: payload.major || "",
-      year_level: payload.year_level ?? "",
-      city: payload.city || "",
-      bio: payload.bio || "",
-      github_url: payload.github_url || "",
-      linkedin_url: payload.linkedin_url || "",
-      photo_url: payload.photo_url || "",
-      looking_for_team: Boolean(payload.looking_for_team),
-    };
-    saveAccountData(
-      {
-        profile: formToStore,
-        interests,
-        skills,
-      },
-      activeUser
-    );
-    if (payload.full_name) onProfileUpdated?.(payload.full_name);
-    setFeedback({
-      type: "success",
-      text: "Profile changes saved for your account.",
-    });
   };
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (!profileReady || saving || photoBusy) return;
     setSaving(true);
     setFeedback({ type: "", text: "" });
 
@@ -219,62 +144,34 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
       looking_for_team: Boolean(form.looking_for_team),
     };
 
-    if (isDemoToken()) {
-      saveLocally(payload);
-      setSaving(false);
-      return;
-    }
-
     try {
-      const res = await apiRequest("/students/me/profile", {
-        method: "PUT",
-        body: JSON.stringify(payload),
+      const res = await accountRequest(activeUser, "/students/me/profile", {
+        method: "PUT", body: JSON.stringify(payload),
       });
-      await apiRequest("/students/me/skills", {
-        method: "PUT",
-        body: JSON.stringify({ names: skills }),
+      await accountRequest(activeUser, "/students/me/skills", {
+        method: "PUT", body: JSON.stringify({ names: skills }),
       });
-      await apiRequest("/students/me/interests", {
-        method: "PUT",
-        body: JSON.stringify({ names: interests }),
+      await accountRequest(activeUser, "/students/me/interests", {
+        method: "PUT", body: JSON.stringify({ names: interests }),
       });
-      saveAccountData(
-        {
-          profile: {
-            full_name: payload.full_name || "",
-            university: payload.university || "",
-            major: payload.major || "",
-            year_level: payload.year_level ?? "",
-            city: payload.city || "",
-            bio: payload.bio || "",
-            github_url: payload.github_url || "",
-            linkedin_url: payload.linkedin_url || "",
-            photo_url: payload.photo_url || "",
-            looking_for_team: Boolean(payload.looking_for_team),
-          },
-          interests,
-          skills,
-        },
-        activeUser
-      );
       if (res.full_name) onProfileUpdated?.(res.full_name);
       setFeedback({
         type: "success",
         text: res.message || "Profile saved successfully.",
       });
     } catch (err) {
-      if (
-        err.message === "Failed to fetch" ||
-        err.message.toLowerCase().includes("invalid or expired")
-      ) {
-        saveLocally(payload);
-      } else {
-        setFeedback({ type: "error", text: err.message });
-      }
+      setFeedback({ type: "error", text: err.message });
     } finally {
       setSaving(false);
     }
   };
+
+  if (!profileReady) return (
+    <main className="mx-auto max-w-5xl px-6 py-8">
+      <h1 className="text-2xl font-bold text-slate-900">My Profile</h1>
+      {loadError ? <><p role="alert" className="mt-4 text-red-600">{loadError}</p><button type="button" className="mt-3 underline" onClick={() => setReloadCount(n => n + 1)}>Retry loading profile</button></> : <p className="mt-4" role="status">Loading your profile...</p>}
+    </main>
+  );
 
   return (
     <main className="mx-auto max-w-5xl px-6 py-8">
@@ -566,7 +463,7 @@ export default function StudentProfile({ studentUser, onProfileUpdated }) {
           <div className="pt-1">
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || photoBusy}
               className="rounded-md border border-slate-700 bg-slate-200 px-5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-300 disabled:opacity-50 cursor-pointer"
             >
               {saving ? "Saving..." : "Save changes"}

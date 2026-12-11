@@ -1,12 +1,6 @@
 import { useEffect, useState } from "react";
 import CoverImage from "../../components/student/CoverImage";
-import {
-  apiRequest,
-  getAccountData,
-  getStoredUser,
-  isDemoToken,
-  saveAccountData,
-} from "../../services/api";
+import { apiRequest, isBackendUnavailable } from "../../services/api";
 
 function formatDateRange(start, end) {
   if (!start) return "Dates to be announced";
@@ -38,15 +32,15 @@ function formatSingleDate(dateString) {
   });
 }
 
-function shouldFallbackLocally(err) {
-  if (isDemoToken()) return true;
-  const msg = String(err?.message || "").toLowerCase();
-  return (
-    msg === "failed to fetch" ||
-    msg.includes("networkerror") ||
-    msg.includes("invalid or expired") ||
-    msg.includes("something went wrong")
-  );
+function deadlinePassed(deadline, now) {
+  if (!deadline) return false;
+  // The backend stores UTC timestamps without an offset.
+  const timestamp = Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/i.test(deadline) ? deadline : `${deadline}Z`);
+  return Number.isFinite(timestamp) && timestamp <= now;
+}
+
+function requestError(err) {
+  return isBackendUnavailable(err) ? "Cannot reach the server. Please try again." : err.message;
 }
 
 export default function OpportunityDetailsPage({
@@ -61,58 +55,51 @@ export default function OpportunityDetailsPage({
   const [applyMessage, setApplyMessage] = useState("");
   const [feedback, setFeedback] = useState({ type: "", text: "" });
   const [submitting, setSubmitting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [verifiedId, setVerifiedId] = useState(null);
+  const [actionState, setActionState] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    if (!opportunity?.id) return;
+    const id = opportunity?.id;
+    let active = true;
     setDetails(opportunity);
-    apiRequest(`/opportunities/${opportunity.id}`)
-      .then((data) => setDetails({ ...opportunity, ...data }))
-      .catch(() => setDetails(opportunity));
-  }, [opportunity]);
+    setVerifiedId(null);
+    setActionState(null);
+    setLoadError("");
+    setFeedback({ type: "", text: "" });
+    setShowApplyForm(false);
+    setApplyMessage("");
+    if (!id) return;
+    Promise.all([
+      apiRequest(`/opportunities/${id}`),
+      isGuest ? Promise.resolve(null) : apiRequest(`/students/opportunities/${id}/action-state`),
+    ]).then(([data, state]) => {
+      if (!active) return;
+      setDetails({ ...opportunity, ...data });
+      setActionState(state);
+      setVerifiedId(id);
+    }).catch(err => {
+      if (active) setLoadError(requestError(err));
+    });
+    return () => { active = false; };
+  }, [opportunity, isGuest]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   if (!details) return null;
 
-  const saveApplicationLocally = () => {
-    const activeUser = getStoredUser();
-    const current = getAccountData(activeUser);
-    const existingApps = Array.isArray(current.applications)
-      ? current.applications
-      : [];
-
-    const alreadyApplied = existingApps.some(
-      (a) => a.opportunity_id === details.id && a.status !== "withdrawn"
-    );
-    if (alreadyApplied) {
-      setFeedback({
-        type: "success",
-        text: "You already applied to this opportunity.",
-      });
-      setShowApplyForm(false);
-      return;
-    }
-
-    const newApp = {
-      application_id: Date.now(),
-      opportunity_id: details.id,
-      opportunity_title: details.title,
-      organization_name: details.organization_name || "Bloom Partner",
-      type: details.type || "hackathon",
-      applied_at: new Date().toISOString(),
-      status: "submitted",
-      message: applyMessage.trim() || "",
-    };
-
-    saveAccountData(
-      { applications: [newApp, ...existingApps] },
-      activeUser
-    );
-    setApplyMessage("");
-    setShowApplyForm(false);
-    setFeedback({
-      type: "success",
-      text: "Application submitted and saved to your account.",
-    });
-  };
+  const ready = verifiedId === opportunity?.id && (isGuest || actionState !== null);
+  const requiresApplication = details.requires_application !== false;
+  const closed = deadlinePassed(details.application_deadline, now);
+  const alreadyApplied = Boolean(actionState?.already_applied);
+  const alreadySaved = Boolean(actionState?.already_saved);
+  const canApply = ready && requiresApplication && !closed && !alreadyApplied;
+  const teamEligible = details.type === "hackathon" || Number(details.max_team_size) > 1;
 
   const handleApply = async (e) => {
     e.preventDefault();
@@ -120,79 +107,27 @@ export default function OpportunityDetailsPage({
       onRequireAuth?.("apply to opportunities");
       return;
     }
-
+    if (!canApply || submitting || deadlinePassed(details.application_deadline, Date.now())) return;
     setSubmitting(true);
     setFeedback({ type: "", text: "" });
-
-    if (isDemoToken()) {
-      saveApplicationLocally();
-      setSubmitting(false);
-      return;
-    }
-
     try {
       const res = await apiRequest("/students/applications", {
         method: "POST",
-        body: JSON.stringify({
-          opportunity_id: details.id,
-          message: applyMessage.trim() || null,
-        }),
+        body: JSON.stringify({ opportunity_id: details.id, message: applyMessage.trim() || null }),
       });
-      saveApplicationLocally();
-      setFeedback({
-        type: "success",
-        text: res?.message || "Application submitted and saved to your account.",
-      });
+      setActionState(state => ({ ...state, already_applied: true }));
+      setApplyMessage("");
       setShowApplyForm(false);
+      setFeedback({ type: "success", text: res?.message || "Application submitted successfully." });
     } catch (err) {
-      if (shouldFallbackLocally(err)) {
-        saveApplicationLocally();
-      } else {
-        setFeedback({ type: "error", text: err.message });
+      if (err.status === 409) {
+        setActionState(state => ({ ...state, already_applied: true }));
+        setShowApplyForm(false);
       }
+      setFeedback({ type: "error", text: requestError(err) });
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const saveEventLocally = () => {
-    const activeUser = getStoredUser();
-    const current = getAccountData(activeUser);
-    const existingEvents = Array.isArray(current.calendarEvents)
-      ? current.calendarEvents
-      : [];
-
-    const alreadySaved = existingEvents.some(
-      (ev) => ev.opportunity_id === details.id || ev.title === details.title
-    );
-    if (alreadySaved) {
-      setFeedback({
-        type: "success",
-        text: "This event is already saved in your calendar.",
-      });
-      return;
-    }
-
-    const newEvent = {
-      event_id: Date.now(),
-      opportunity_id: details.id,
-      title: details.title,
-      start_date:
-        details.start_date ||
-        details.application_deadline ||
-        new Date().toISOString(),
-      city: details.is_online ? "Online" : details.city || "Saudi Arabia",
-      remind_at: null,
-    };
-
-    saveAccountData(
-      { calendarEvents: [...existingEvents, newEvent] },
-      activeUser
-    );
-    setFeedback({
-      type: "success",
-      text: "Saved to your calendar for your account.",
-    });
   };
 
   const handleSaveToCalendar = async () => {
@@ -200,33 +135,21 @@ export default function OpportunityDetailsPage({
       onRequireAuth?.("save events to your calendar");
       return;
     }
-
+    if (!ready || alreadySaved || saving) return;
+    setSaving(true);
     setFeedback({ type: "", text: "" });
-
-    if (isDemoToken()) {
-      saveEventLocally();
-      return;
-    }
-
     try {
       const res = await apiRequest("/students/calendar", {
         method: "POST",
-        body: JSON.stringify({
-          opportunity_id: details.id,
-          remind_at: null,
-        }),
+        body: JSON.stringify({ opportunity_id: details.id, remind_at: null }),
       });
-      saveEventLocally();
-      setFeedback({
-        type: "success",
-        text: res?.message || "Saved to your calendar.",
-      });
+      setActionState(state => ({ ...state, already_saved: true }));
+      setFeedback({ type: "success", text: res?.message || "Saved to your calendar." });
     } catch (err) {
-      if (shouldFallbackLocally(err)) {
-        saveEventLocally();
-      } else {
-        setFeedback({ type: "error", text: err.message });
-      }
+      if (err.status === 409) setActionState(state => ({ ...state, already_saved: true }));
+      setFeedback({ type: "error", text: requestError(err) });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -282,8 +205,17 @@ export default function OpportunityDetailsPage({
             </div>
           )}
 
+          <div className="mt-6">
+            <h2 className="text-sm font-bold text-slate-900">Required Skills</h2>
+            {details.required_skills?.length ? (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {details.required_skills.map(skill => <span key={skill} className="rounded-full border border-slate-400 bg-white px-3 py-1 text-xs text-slate-800">{skill}</span>)}
+              </div>
+            ) : <p className="mt-1.5 text-sm text-slate-600">No specific skills listed.</p>}
+          </div>
+
           {/* Optional Apply Message Box */}
-          {showApplyForm && (
+          {showApplyForm && canApply && (
             <form
               onSubmit={handleApply}
               className="mt-6 rounded-xl border border-slate-300 bg-white p-5"
@@ -305,7 +237,7 @@ export default function OpportunityDetailsPage({
               <div className="mt-3 flex gap-2.5">
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || !canApply}
                   className="rounded-md border border-slate-700 bg-slate-200 px-4 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-300 cursor-pointer"
                 >
                   {submitting ? "Sending..." : "Confirm application"}
@@ -338,14 +270,14 @@ export default function OpportunityDetailsPage({
             </p>
           </div>
 
-          <div>
-            <p className="text-xs font-bold text-slate-800">
-              Application deadline
-            </p>
-            <p className="mt-0.5 text-sm text-slate-700">
-              {formatSingleDate(details.application_deadline)}
-            </p>
-          </div>
+          {ready && (requiresApplication ? (
+            <div>
+              <p className="text-xs font-bold text-slate-800">Application deadline</p>
+              <p className="mt-0.5 text-sm text-slate-700">{formatSingleDate(details.application_deadline)}</p>
+            </div>
+          ) : (
+            <p className="text-sm text-slate-700">No application required.</p>
+          ))}
 
           {details.max_team_size && (
             <div>
@@ -357,9 +289,11 @@ export default function OpportunityDetailsPage({
           )}
 
           <div className="pt-2 space-y-2.5">
-            {details.requires_application !== false && (
+            {!ready && <p className="text-xs text-slate-600">{loadError || "Checking opportunity availability..."}</p>}
+            {ready && requiresApplication && (
               <button
                 type="button"
+                disabled={!canApply || submitting}
                 onClick={() => {
                   if (isGuest) {
                     onRequireAuth?.("apply to opportunities");
@@ -367,27 +301,30 @@ export default function OpportunityDetailsPage({
                   }
                   setShowApplyForm(true);
                 }}
-                className="w-full rounded-md border border-slate-700 bg-slate-200 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-300 cursor-pointer"
+                className="w-full rounded-md border border-slate-700 bg-slate-200 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-300 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                Apply now
+                {alreadyApplied ? "Already applied" : closed ? "Applications closed" : "Apply now"}
               </button>
             )}
 
             <button
               type="button"
+              disabled={!ready || alreadySaved || saving}
               onClick={handleSaveToCalendar}
-              className="w-full rounded-md border border-slate-700 bg-white py-2 text-xs font-semibold text-slate-900 hover:bg-slate-50 cursor-pointer"
+              className="w-full rounded-md border border-slate-700 bg-white py-2 text-xs font-semibold text-slate-900 hover:bg-slate-50 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              ♡ Save to calendar
+              {alreadySaved ? "✓ Saved to calendar" : saving ? "Saving..." : "♡ Save to calendar"}
             </button>
 
-            <button
-              type="button"
-              onClick={() => onFindTeam(details)}
-              className="w-full rounded-md border border-slate-700 bg-white py-2 text-xs font-semibold text-slate-900 hover:bg-slate-50 cursor-pointer"
-            >
-              Find a team
-            </button>
+            {ready && teamEligible && (
+              <button
+                type="button"
+                onClick={() => onFindTeam(details)}
+                className="w-full rounded-md border border-slate-700 bg-white py-2 text-xs font-semibold text-slate-900 hover:bg-slate-50 cursor-pointer"
+              >
+                Find a team
+              </button>
+            )}
           </div>
 
           {feedback.text && (

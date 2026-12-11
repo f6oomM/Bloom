@@ -1,12 +1,5 @@
-import { useEffect, useState } from "react";
-import {
-  apiRequest,
-  getAccountData,
-  getStoredUser,
-  isBuiltInDemoStudent,
-  isDemoToken,
-  saveAccountData,
-} from "../../services/api";
+import { useEffect, useRef, useState } from "react";
+import { accountRequest, getStoredUser, getToken } from "../../services/api";
 
 const STATUS_FILTERS = [
   { key: "all", label: "All" },
@@ -23,45 +16,6 @@ const STATUS_LABELS = {
   rejected: "Rejected",
   withdrawn: "Withdrawn",
 };
-
-const DEMO_APPLICATIONS = [
-  {
-    application_id: 1,
-    opportunity_id: 1,
-    opportunity_title: "Riyadh Innovation Hackathon",
-    organization_name: "Najd Innovation Hub",
-    type: "Hackathon",
-    applied_at: "2026-11-16T10:00:00",
-    status: "under_review",
-  },
-  {
-    application_id: 2,
-    opportunity_id: 10,
-    opportunity_title: "Software Internship in Dammam",
-    organization_name: "Gulf Coast Tech Academy",
-    type: "Internship",
-    applied_at: "2026-11-17T10:01:00",
-    status: "accepted",
-  },
-  {
-    application_id: 3,
-    opportunity_id: 3,
-    opportunity_title: "Community Volunteering Day in Abha",
-    organization_name: "Aseer Youth Initiative",
-    type: "Volunteer",
-    applied_at: "2026-11-18T10:02:00",
-    status: "submitted",
-  },
-  {
-    application_id: 4,
-    opportunity_id: 15,
-    opportunity_title: "Co-op Training Program in Hail",
-    organization_name: "Hail Entrepreneurs Club",
-    type: "Co-op",
-    applied_at: "2026-11-18T10:03:00",
-    status: "rejected",
-  },
-];
 
 function formatAppliedDate(dateStr) {
   if (!dateStr) return "—";
@@ -86,103 +40,53 @@ function formatTypeName(type) {
 }
 
 export default function MyApplicationsPage({ onViewOpportunity }) {
-  const activeUser = getStoredUser();
+  const [account] = useState(() => ({ ...getStoredUser(), access_token: getToken() }));
   const [applications, setApplications] = useState([]);
   const [activeFilter, setActiveFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [withdrawing, setWithdrawing] = useState(false);
+  const version = useRef(0);
 
   useEffect(() => {
     let active = true;
+    let running = false;
     async function loadApplications() {
-      setLoading(true);
-      const user = getStoredUser();
-      const savedAccount = getAccountData(user);
-      const hasSavedApps = Array.isArray(savedAccount.applications);
-      const fallbackList = hasSavedApps
-        ? savedAccount.applications
-        : isBuiltInDemoStudent(user)
-        ? DEMO_APPLICATIONS
-        : [];
-
-      if (isDemoToken()) {
-        if (active) {
-          setApplications(fallbackList);
-          setLoading(false);
-        }
-        return;
-      }
-
+      if (!active || running || withdrawing) return;
+      running = true;
+      const current = ++version.current;
       try {
-        const data = await apiRequest("/students/applications");
-        if (!active) return;
-        const enriched = await Promise.all(
-          data.map(async (app) => {
-            try {
-              const opp = await apiRequest(`/opportunities/${app.opportunity_id}`);
-              return {
-                ...app,
-                organization_name: opp.organization_name || "Bloom Partner",
-                type: opp.type || "Opportunity",
-              };
-            } catch {
-              return {
-                ...app,
-                organization_name: app.organization_name || "Bloom Partner",
-                type: app.type || "Opportunity",
-              };
-            }
-          })
-        );
-        if (active) {
-          const localExtra = hasSavedApps
-            ? savedAccount.applications.filter(
-                (localApp) =>
-                  !enriched.some(
-                    (apiApp) => apiApp.opportunity_id === localApp.opportunity_id
-                  )
-              )
-            : [];
-          const merged = [...localExtra, ...enriched];
-          setApplications(merged);
-          saveAccountData({ applications: merged }, user);
-        }
-      } catch {
-        if (active) {
-          setApplications(fallbackList);
-        }
+        const data = await accountRequest(account, "/students/applications");
+        const enriched = await Promise.all(data.map(async app => {
+          try {
+            const opp = await accountRequest(account, `/opportunities/${app.opportunity_id}`);
+            return { ...app, organization_name: opp.organization_name || "Bloom Partner", type: opp.type || "Opportunity" };
+          } catch { return { ...app, organization_name: app.organization_name || "—", type: app.type || "Opportunity" }; }
+        }));
+        if (active && current === version.current) { setApplications(enriched); setLoadError(""); }
+      } catch (err) {
+        if (active && current === version.current) setLoadError(err.message);
       } finally {
-        if (active) setLoading(false);
+        running = false;
+        if (active && current === version.current) setLoading(false);
       }
     }
     loadApplications();
-    return () => {
-      active = false;
-    };
-  }, [activeUser?.email, activeUser?.user_id]);
+    const timer = window.setInterval(() => { if (!document.hidden) loadApplications(); }, 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [account, withdrawing]);
 
   const handleWithdraw = async (appId) => {
-    setNotice("");
-    if (!isDemoToken()) {
-      try {
-        await apiRequest(`/students/applications/${appId}/withdraw`, {
-          method: "PATCH",
-        });
-      } catch (err) {
-        setNotice(err.message);
-        return;
-      }
-    }
-    setApplications((prev) => {
-      const next = prev.map((item) =>
-        item.application_id === appId
-          ? { ...item, status: "withdrawn" }
-          : item
-      );
-      saveAccountData({ applications: next }, getStoredUser());
-      return next;
-    });
-    setNotice("Application withdrawn.");
+    if (withdrawing || !window.confirm("Withdraw this application?")) return;
+    version.current++;
+    setWithdrawing(true); setNotice("");
+    try {
+      await accountRequest(account, `/students/applications/${appId}/withdraw`, { method: "PATCH" });
+      setApplications(prev => prev.map(item => item.application_id === appId ? { ...item, status: "withdrawn" } : item));
+      setNotice("Application withdrawn.");
+    } catch (err) { setNotice(err.message); }
+    finally { setWithdrawing(false); }
   };
 
   const filteredApps =
@@ -222,6 +126,7 @@ export default function MyApplicationsPage({ onViewOpportunity }) {
         <p className="mt-3 text-xs font-medium text-slate-700">{notice}</p>
       )}
 
+      {loadError && <p role="alert" className="mt-3 text-sm text-red-700">Unable to load current applications: {loadError}</p>}
       {/* Applications Table */}
       <div className="mt-5 overflow-x-auto rounded-lg border border-slate-300 bg-white">
         {loading ? (
@@ -283,6 +188,7 @@ export default function MyApplicationsPage({ onViewOpportunity }) {
                       {app.status === "submitted" && (
                         <button
                           type="button"
+                          disabled={withdrawing}
                           onClick={() => handleWithdraw(app.application_id)}
                           className="text-slate-600 hover:text-red-600 cursor-pointer"
                         >

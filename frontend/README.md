@@ -1,16 +1,19 @@
-# React + Vite
+# Bloom frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React + Tailwind CSS application using Vite. See the [project README](../README.md) for database setup, backend configuration, demo accounts and migration instructions.
 
-Currently, two official plugins are available:
+## Local development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+From this directory, with the Bloom backend and MySQL running:
 
-## React Compiler
+    npm install
+    npm run dev
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Open http://localhost:5173. The local Vite proxy forwards API requests to FastAPI on port 8000.
 
-## Expanding the Oxlint configuration
+## Verification
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+    node --test tests/*.test.mjs
+    npm run build
+
+The tests use Node.js's built-in test runner. `npm run lint` is also available for static analysis. The application has separate Student, Organization and Admin interfaces. Sessions are isolated per browser tab and verified by the backend on reload.

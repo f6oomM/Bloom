@@ -4,7 +4,7 @@
 Owner: Weam.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
@@ -58,6 +58,10 @@ class ApplicationCreate(BaseModel):
 
 class SaveEventRequest(BaseModel):
     opportunity_id: int
+    remind_at: datetime | None = None
+
+
+class ReminderUpdate(BaseModel):
     remind_at: datetime | None = None
 
 
@@ -287,6 +291,25 @@ def withdraw_application(
         "status": application.status.value
     }
 
+@router.get("/opportunities/{opportunity_id}/action-state")
+def get_opportunity_action_state(
+    opportunity_id: int,
+    current_user: models.User = Depends(require_roles(models.UserRole.student)),
+    db: Session = Depends(get_db),
+):
+    get_student_profile(db, current_user.id)
+    get_approved_opportunity(db, opportunity_id)
+    application = db.query(models.Application.id).filter(
+        models.Application.student_id == current_user.id,
+        models.Application.opportunity_id == opportunity_id,
+    ).first()
+    saved = db.query(models.SavedEvent.id).filter(
+        models.SavedEvent.student_id == current_user.id,
+        models.SavedEvent.opportunity_id == opportunity_id,
+    ).first()
+    return {"already_applied": application is not None, "already_saved": saved is not None}
+
+
 @router.post("/applications", status_code=status.HTTP_201_CREATED)
 def apply_to_opportunity(
     data: ApplicationCreate,
@@ -336,6 +359,13 @@ def apply_to_opportunity(
 
     try:
         db.add(application)
+        notify(
+            db,
+            opportunity.organization_id,
+            models.NotificationType.application_update,
+            f"A student submitted a new application for {opportunity.title}.",
+            opportunity_id=opportunity.id,
+        )
         db.commit()
         db.refresh(application)
     except Exception:
@@ -384,6 +414,51 @@ def get_my_applications(
 # 3. Personal Calendar
 # --------------------------------------------------
 
+def validate_reminder(value, opportunity):
+    if value is None:
+        return None
+    # Store UTC without tzinfo, consistent with the existing DateTime columns.
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if value <= now:
+        raise HTTPException(status_code=422, detail="Reminder must be in the future.")
+    if opportunity.start_date is None or value >= opportunity.start_date:
+        raise HTTPException(status_code=422, detail="Reminder must be before the event starts.")
+    return value
+
+
+def deliver_due_reminders(db, student_id):
+    """Deliver pending reminders on the student's next notification fetch.
+
+    Claim each reminder by clearing remind_at in the same transaction as the
+    notification insert. Concurrent fetches cannot deliver the same reminder twice.
+    """
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    due = db.query(models.SavedEvent).join(models.Opportunity).join(
+        models.OrganizationProfile,
+        models.Opportunity.organization_id == models.OrganizationProfile.user_id,
+    ).filter(
+        models.SavedEvent.student_id == student_id,
+        models.SavedEvent.remind_at.is_not(None),
+        models.SavedEvent.remind_at <= now,
+        models.Opportunity.start_date > now,
+        models.Opportunity.status == models.ReviewStatus.approved,
+        models.OrganizationProfile.approval_status == models.ReviewStatus.approved,
+    ).all()
+    for event in due:
+        claimed = db.query(models.SavedEvent).filter(
+            models.SavedEvent.id == event.id,
+            models.SavedEvent.student_id == student_id,
+            models.SavedEvent.remind_at == event.remind_at,
+        ).update({models.SavedEvent.remind_at: None}, synchronize_session=False)
+        if claimed:
+            notify(db, student_id, models.NotificationType.event_reminder,
+                   f"Reminder: {event.opportunity.title} is coming up.", event.opportunity_id)
+    if due:
+        db.commit()
+
+
 @router.post("/calendar", status_code=status.HTTP_201_CREATED)
 def save_event(
     data: SaveEventRequest,
@@ -394,7 +469,7 @@ def save_event(
 ):
     get_student_profile(db, current_user.id)
 
-    get_approved_opportunity(db, data.opportunity_id)
+    opportunity = get_approved_opportunity(db, data.opportunity_id)
 
     existing_event = db.query(models.SavedEvent).filter(
         models.SavedEvent.student_id == current_user.id,
@@ -410,7 +485,7 @@ def save_event(
     saved_event = models.SavedEvent(
         student_id=current_user.id,
         opportunity_id=data.opportunity_id,
-        remind_at=data.remind_at
+        remind_at=validate_reminder(data.remind_at, opportunity)
     )
 
     try:
@@ -458,13 +533,38 @@ def get_my_calendar(
             "event_id": event.id,
             "opportunity_id": event.opportunity_id,
             "title": event.opportunity.title,
+            "type": event.opportunity.type.value,
             "start_date": event.opportunity.start_date,
             "end_date": event.opportunity.end_date,
             "city": event.opportunity.city,
-            "remind_at": event.remind_at
+            "remind_at": event.remind_at.replace(tzinfo=timezone.utc) if event.remind_at else None
         }
         for event in events
     ]
+
+
+@router.patch("/calendar/{event_id}/reminder")
+def update_calendar_reminder(
+    event_id: int,
+    data: ReminderUpdate,
+    current_user: models.User = Depends(require_roles(models.UserRole.student)),
+    db: Session = Depends(get_db),
+):
+    event = db.query(models.SavedEvent).filter(
+        models.SavedEvent.id == event_id,
+        models.SavedEvent.student_id == current_user.id,
+    ).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Calendar event not found.")
+    if data.remind_at is not None:
+        opportunity = get_approved_opportunity(db, event.opportunity_id)
+        event.remind_at = validate_reminder(data.remind_at, opportunity)
+    else:
+        event.remind_at = None
+    db.commit()
+    return {"event_id": event.id, "remind_at": (
+        event.remind_at.replace(tzinfo=timezone.utc) if event.remind_at else None
+    )}
 
 
 @router.delete("/calendar/{event_id}")
@@ -505,6 +605,7 @@ def get_my_notifications(
     ),
     db: Session = Depends(get_db)
 ):
+    deliver_due_reminders(db, current_user.id)
     notifications = db.query(models.Notification).filter(
         models.Notification.user_id == current_user.id
     ).order_by(
@@ -568,6 +669,9 @@ def create_team(
     opportunity = get_approved_opportunity(
         db, data.opportunity_id
     )
+
+    if opportunity.type != models.OpportunityType.hackathon and (opportunity.max_team_size or 0) < 2:
+        raise HTTPException(status_code=400, detail="This opportunity does not support teams.")
 
     if opportunity.max_team_size is not None:
         if data.max_members > opportunity.max_team_size:
@@ -776,6 +880,38 @@ def browse_open_teams(
             "is_open": team.is_open
         }
         for team in teams
+    ]
+
+
+@router.get("/teams/teammates")
+def browse_teammates(
+    current_user: models.User = Depends(
+        require_roles(models.UserRole.student)
+    ),
+    db: Session = Depends(get_db)
+):
+    """Other active students who opted in to teammate discovery."""
+    profiles = db.query(models.StudentProfile).join(
+        models.User, models.User.id == models.StudentProfile.user_id
+    ).filter(
+        models.StudentProfile.looking_for_team == True,
+        models.StudentProfile.user_id != current_user.id,
+        models.User.role == models.UserRole.student,
+        models.User.is_active == True
+    ).order_by(models.StudentProfile.full_name, models.StudentProfile.user_id).all()
+
+    return [
+        {
+            "user_id": profile.user_id,
+            "full_name": profile.full_name,
+            "university": profile.university,
+            "major": profile.major,
+            "city": profile.city,
+            "bio": profile.bio,
+            "skills": sorted(skill.name for skill in profile.skills),
+            "interests": sorted(item.name for item in profile.interests)
+        }
+        for profile in profiles
     ]
 
 

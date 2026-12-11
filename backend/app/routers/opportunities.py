@@ -89,6 +89,7 @@ def list_approved_opportunities(
             "start_date": opportunity.start_date,
             "end_date": opportunity.end_date,
             "application_deadline": opportunity.application_deadline,
+            "max_team_size": opportunity.max_team_size,
             "organization_id": opportunity.organization_id
         }
         for opportunity in opportunities
@@ -142,6 +143,7 @@ def get_opportunity_details(
         "organization_name": opportunity.organization.name,
         "interests": [
             interest.name for interest in opportunity.interests
-        ]
+        ],
+        "required_skills": sorted(skill.name for skill in opportunity.skills)
     }
 

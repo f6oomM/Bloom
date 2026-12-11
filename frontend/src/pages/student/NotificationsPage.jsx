@@ -62,100 +62,82 @@ export default function NotificationsPage({ onUnreadChange }) {
   const activeUser = getStoredUser();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
     async function loadNotifications() {
       setLoading(true);
-      const user = getStoredUser();
-      const savedAccount = getAccountData(user);
-      const hasSaved = Array.isArray(savedAccount.notifications);
-      const fallbackNotifs = hasSaved
-        ? savedAccount.notifications
-        : isBuiltInDemoStudent(user)
-        ? DEMO_NOTIFICATIONS
-        : [];
-
-      if (isDemoToken()) {
-        if (active) {
-          setNotifications(fallbackNotifs);
-          setLoading(false);
-        }
-        return;
-      }
-
+      setLoaded(false);
+      setError("");
       try {
-        const data = await apiRequest("/students/notifications");
-        if (active) {
-          const readIds = new Set(
-            (savedAccount.notifications || [])
-              .filter((n) => n.is_read)
-              .map((n) => n.notification_id)
-          );
-          const merged = data.map((item) =>
-            readIds.has(item.notification_id)
-              ? { ...item, is_read: true }
-              : item
-          );
-          setNotifications(merged);
-          saveAccountData({ notifications: merged }, user);
+        const user = getStoredUser();
+        let data;
+        if (isDemoToken()) {
+          const saved = getAccountData(user).notifications;
+          data = Array.isArray(saved) ? saved : isBuiltInDemoStudent(user) ? DEMO_NOTIFICATIONS : [];
+        } else {
+          // For a real account, the server is the source of truth for read status.
+          data = await apiRequest("/students/notifications");
         }
-      } catch {
         if (active) {
-          setNotifications(fallbackNotifs);
+          setNotifications(data);
+          setLoaded(true);
         }
+      } catch (err) {
+        if (active) setError(err.message || "Unable to load notifications.");
       } finally {
         if (active) setLoading(false);
       }
     }
     loadNotifications();
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, [activeUser?.email, activeUser?.user_id]);
 
+  // Keep due reminders visible while the notification page itself is open.
   useEffect(() => {
-    const unread = notifications.filter((n) => !n.is_read).length;
-    onUnreadChange?.(unread);
-  }, [notifications, onUnreadChange]);
+    if (busy || !loaded || isDemoToken()) return;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const data = await apiRequest("/students/notifications");
+        if (active) setNotifications(data);
+      } catch { /* Keep the last successful list. */ }
+    }, 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [busy, loaded, activeUser?.email, activeUser?.user_id]);
 
-  const handleMarkAsRead = async (notificationId) => {
-    setNotifications((prev) => {
-      const next = prev.map((item) =>
-        item.notification_id === notificationId
-          ? { ...item, is_read: true }
-          : item
-      );
-      saveAccountData({ notifications: next }, getStoredUser());
-      return next;
-    });
+  const unread = notifications.filter((n) => !n.is_read).length;
+  useEffect(() => {
+    if (loaded) onUnreadChange?.(unread);
+  }, [loaded, unread, onUnreadChange]);
 
-    if (isDemoToken()) return;
+  const markAsRead = async (items) => {
+    if (busy || items.length === 0) return;
+    setBusy(true);
+    setError("");
     try {
-      await apiRequest(`/students/notifications/${notificationId}/read`, {
-        method: "PATCH",
-      });
-    } catch {
-      // Keep UI state updated even if offline
+      let readIds;
+      if (isDemoToken()) {
+        readIds = new Set(items.map((n) => n.notification_id));
+      } else {
+        const results = await Promise.allSettled(items.map((n) =>
+          apiRequest(`/students/notifications/${n.notification_id}/read`, { method: "PATCH" })
+        ));
+        readIds = new Set(items.filter((_, i) => results[i].status === "fulfilled").map((n) => n.notification_id));
+        const failure = results.find((r) => r.status === "rejected");
+        if (failure) setError(failure.reason?.message || "Some notifications could not be marked as read. Please try again.");
+      }
+      const next = notifications.map((n) => readIds.has(n.notification_id) ? { ...n, is_read: true } : n);
+      setNotifications(next);
+      if (isDemoToken()) saveAccountData({ notifications: next }, getStoredUser());
+    } catch (err) {
+      setError(err.message || "Unable to mark notifications as read.");
+    } finally {
+      setBusy(false);
     }
-  };
-
-  const handleMarkAllAsRead = async () => {
-    const unreadItems = notifications.filter((n) => !n.is_read);
-    setNotifications((prev) => {
-      const next = prev.map((item) => ({ ...item, is_read: true }));
-      saveAccountData({ notifications: next }, getStoredUser());
-      return next;
-    });
-
-    if (isDemoToken()) return;
-    await Promise.allSettled(
-      unreadItems.map((n) =>
-        apiRequest(`/students/notifications/${n.notification_id}/read`, {
-          method: "PATCH",
-        })
-      )
-    );
   };
 
   return (
@@ -164,13 +146,14 @@ export default function NotificationsPage({ onUnreadChange }) {
       <p className="mt-1 text-sm text-slate-500">
         Alerts about your applications, saved events and teams
       </p>
+      {error && <p role="alert" className="mt-4 text-sm text-red-600">{error}</p>}
 
       <div className="mt-6 space-y-3.5">
         {loading ? (
           <div className="rounded-xl border border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
             Loading notifications...
           </div>
-        ) : notifications.length === 0 ? (
+        ) : loaded && notifications.length === 0 ? (
           <div className="rounded-xl border border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
             No notifications yet.
           </div>
@@ -178,27 +161,27 @@ export default function NotificationsPage({ onUnreadChange }) {
           notifications.map((item) => {
             const isUnread = !item.is_read;
             return (
-              <article
-                key={item.notification_id}
-                onClick={() => isUnread && handleMarkAsRead(item.notification_id)}
-                className={`rounded-xl border border-slate-300 px-5 py-4 transition ${
-                  isUnread
-                    ? "bg-slate-100/90 cursor-pointer hover:bg-slate-100"
-                    : "bg-white"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <div>
+              <article key={item.notification_id}
+                className={`rounded-xl border border-slate-300 bg-white px-5 py-4 transition ${isUnread ? "border-l-4 border-l-[#69439d]" : ""}`}>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1">
                     <h2 className="text-sm font-bold text-slate-900">
                       {TYPE_TITLES[item.type] || "Notification"}
                     </h2>
-                    <p className="mt-1 text-sm text-slate-700">
+                    <p className={`mt-1 text-sm text-slate-700 ${isUnread ? "font-semibold" : ""}`}>
                       {item.message}
                     </p>
+                    <p className="mt-2 text-xs text-slate-500">
+                      {formatRelativeTime(item.created_at, item.time_label)} · {isUnread ? "Unread" : "Read"}
+                    </p>
                   </div>
-                  <span className="shrink-0 text-xs text-slate-500">
-                    {formatRelativeTime(item.created_at, item.time_label)}
-                  </span>
+                  {isUnread && (
+                    <button type="button" disabled={busy}
+                      onClick={() => markAsRead([item])}
+                      className="rounded-lg border border-[#69439d] px-3 py-1.5 text-xs font-medium text-[#69439d] hover:bg-purple-50 disabled:opacity-50">
+                      Mark as read
+                    </button>
+                  )}
                 </div>
               </article>
             );
@@ -206,13 +189,11 @@ export default function NotificationsPage({ onUnreadChange }) {
         )}
       </div>
 
-      {notifications.length > 0 && (
+      {unread > 0 && (
         <div className="mt-5">
-          <button
-            type="button"
-            onClick={handleMarkAllAsRead}
-            className="rounded-md border border-slate-700 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-50 cursor-pointer"
-          >
+          <button type="button" disabled={busy}
+            onClick={() => markAsRead(notifications.filter((n) => !n.is_read))}
+            className="rounded-md border border-slate-700 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-50 cursor-pointer disabled:opacity-50">
             Mark all as read
           </button>
         </div>

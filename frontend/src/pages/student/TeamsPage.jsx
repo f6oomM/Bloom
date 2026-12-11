@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
 import {
   apiRequest,
-  getAccountData,
   getStoredUser,
   isDemoToken,
-  saveAccountData,
 } from "../../services/api";
 import LeaderRequests from "../../components/student/LeaderRequests";
 
@@ -41,40 +39,56 @@ const BROWSE_DEMO_TEAMS = [
   },
 ];
 
-function shouldFallbackLocally(err) {
-  if (isDemoToken()) return true;
-  const msg = String(err?.message || "").toLowerCase();
-  return (
-    msg === "failed to fetch" ||
-    msg.includes("networkerror") ||
-    msg.includes("invalid or expired") ||
-    msg.includes("something went wrong")
-  );
-}
-
 export default function TeamsPage({
   initialOpportunity,
   isGuest = false,
   onRequireAuth,
 }) {
   const activeUser = getStoredUser();
-  const savedAccount = getAccountData(activeUser);
 
   const [activeSubTab, setActiveSubTab] = useState("browse");
-  const [browseTeams, setBrowseTeams] = useState(
-    savedAccount.browseTeams || BROWSE_DEMO_TEAMS
-  );
-  const [myTeams, setMyTeams] = useState(savedAccount.myTeams || []);
-  const [joinRequests, setJoinRequests] = useState(
-    savedAccount.joinRequests || []
-  );
+  const [browseTeams, setBrowseTeams] = useState(isGuest ? BROWSE_DEMO_TEAMS : []);
+  const [myTeams, setMyTeams] = useState([]);
+  const [joinRequests, setJoinRequests] = useState([]);
+  const [teamsLoading, setTeamsLoading] = useState(!isGuest);
+  const [teamsError, setTeamsError] = useState("");
+  const [busy, setBusy] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [teammates, setTeammates] = useState([]);
+  const [teammatesLoading, setTeammatesLoading] = useState(false);
+  const [teammatesError, setTeammatesError] = useState("");
+
+  useEffect(() => {
+    if (activeSubTab !== "teammates") return;
+    let cancelled = false;
+    setTeammates([]);
+    setTeammatesError("");
+    if (isGuest || isDemoToken()) {
+      setTeammatesLoading(false);
+      setTeammatesError("Sign in with a student account to find teammates.");
+      return;
+    }
+    setTeammatesLoading(true);
+    apiRequest("/students/teams/teammates")
+      .then((data) => {
+        if (!cancelled) setTeammates(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (!cancelled) setTeammatesError(err.message || "Unable to load teammates.");
+      })
+      .finally(() => {
+        if (!cancelled) setTeammatesLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [activeSubTab, isGuest, activeUser?.user_id, activeUser?.email]);
+
 
   // Create team form state
   const [teamName, setTeamName] = useState("");
-  const [opportunityId, setOpportunityId] = useState(
-    initialOpportunity?.id || 1
-  );
+  const [opportunityId, setOpportunityId] = useState(initialOpportunity?.id || "");
+  const [teamOpportunities, setTeamOpportunities] = useState([]);
+  const [opportunitiesLoading, setOpportunitiesLoading] = useState(false);
+  const [opportunitiesError, setOpportunitiesError] = useState("");
   const [description, setDescription] = useState("");
   const [maxMembers, setMaxMembers] = useState(4);
 
@@ -89,98 +103,63 @@ export default function TeamsPage({
     }
   }, [initialOpportunity]);
 
-  // Reload saved teams/requests whenever the active student account changes
-  useEffect(() => {
-    if (isGuest) {
-      setBrowseTeams(BROWSE_DEMO_TEAMS);
-      setMyTeams([]);
-      setJoinRequests([]);
-      return;
-    }
-    const current = getAccountData(getStoredUser());
-    setBrowseTeams(current.browseTeams || BROWSE_DEMO_TEAMS);
-    setMyTeams(current.myTeams || []);
-    setJoinRequests(current.joinRequests || []);
-  }, [isGuest, activeUser?.email, activeUser?.user_id]);
+  const selectedOpportunity = teamOpportunities.find((item) => String(item.id) === String(opportunityId));
+  const memberLimit = Math.min(20, selectedOpportunity?.max_team_size ?? 20);
 
-  const persistTeamsState = (nextBrowse, nextMine, nextRequests) => {
-    saveAccountData(
-      {
-        browseTeams: nextBrowse,
-        myTeams: nextMine,
-        joinRequests: nextRequests,
-      },
-      getStoredUser()
-    );
-  };
+  useEffect(() => {
+    if (!showCreateModal || isGuest) return;
+    let cancelled = false;
+    setOpportunitiesLoading(true);
+    setOpportunitiesError("");
+    setTeamOpportunities([]);
+    apiRequest("/opportunities/")
+      .then((data) => {
+        if (cancelled) return;
+        const eligible = (Array.isArray(data) ? data : []).filter((item) =>
+          (item.type === "hackathon" || Number(item.max_team_size) > 1) &&
+          (item.max_team_size == null || Number(item.max_team_size) >= 2)
+        );
+        setTeamOpportunities(eligible);
+        setOpportunityId((previous) => eligible.some((item) => String(item.id) === String(previous)) ? previous : "");
+      })
+      .catch((err) => { if (!cancelled) setOpportunitiesError(err.message || "Unable to load opportunities."); })
+      .finally(() => { if (!cancelled) setOpportunitiesLoading(false); });
+    return () => { cancelled = true; };
+  }, [showCreateModal, isGuest]);
+
+  useEffect(() => {
+    setMaxMembers((previous) => Math.max(2, Math.min(Number(previous) || 4, memberLimit)));
+  }, [memberLimit]);
 
   const loadTeamsData = async () => {
     if (isGuest) return;
-    const current = getAccountData(getStoredUser());
-
-    if (isDemoToken()) {
-      setBrowseTeams(current.browseTeams || BROWSE_DEMO_TEAMS);
-      setMyTeams(current.myTeams || []);
-      setJoinRequests(current.joinRequests || []);
-      return;
-    }
-
+    setTeamsLoading(true);
+    setTeamsError("");
     try {
       const [teamsRes, reqsRes, browseRes] = await Promise.all([
         apiRequest("/students/teams"),
         apiRequest("/students/teams/join-requests"),
         apiRequest("/students/teams/browse"),
       ]);
-      const mergedMine =
-        Array.isArray(teamsRes) && teamsRes.length > 0
-          ? teamsRes
-          : current.myTeams || [];
-      const mergedReqs =
-        Array.isArray(reqsRes) && reqsRes.length > 0
-          ? reqsRes
-          : current.joinRequests || [];
-      // The server is the truth: real teams only, no demo teams.
-      const realBrowse = Array.isArray(browseRes) ? browseRes : [];
-      setMyTeams(mergedMine);
-      setJoinRequests(mergedReqs);
-      setBrowseTeams(realBrowse);
-      persistTeamsState(realBrowse, mergedMine, mergedReqs);
-    } catch {
-      setBrowseTeams(current.browseTeams || BROWSE_DEMO_TEAMS);
-      setMyTeams(current.myTeams || []);
-      setJoinRequests(current.joinRequests || []);
+      setMyTeams(Array.isArray(teamsRes) ? teamsRes : []);
+      setJoinRequests(Array.isArray(reqsRes) ? reqsRes : []);
+      setBrowseTeams(Array.isArray(browseRes) ? browseRes : []);
+    } catch (err) {
+      setMyTeams([]);
+      setJoinRequests([]);
+      setBrowseTeams([]);
+      setTeamsError(err.message || "Unable to load teams.");
+    } finally {
+      setTeamsLoading(false);
     }
   };
 
   useEffect(() => {
-    loadTeamsData();
-  }, [isGuest]);
-
-  const createTeamLocally = () => {
-    const created = {
-      team_id: Date.now(),
-      name: teamName.trim(),
-      opportunity_id: Number(opportunityId),
-      opportunity_title:
-        initialOpportunity?.title || "Riyadh Innovation Hackathon",
-      description: description.trim(),
-      role: "leader",
-      max_members: Number(maxMembers),
-      is_open: true,
-    };
-    const nextMine = [created, ...myTeams];
-    const nextBrowse = [{ ...created, member_count: 1 }, ...browseTeams];
-
-    setMyTeams(nextMine);
-    setBrowseTeams(nextBrowse);
-    persistTeamsState(nextBrowse, nextMine, joinRequests);
-
-    setTeamName("");
-    setDescription("");
-    setShowCreateModal(false);
-    setActiveSubTab("my-team");
-    setFeedback({ type: "success", text: "Team created and saved to your account." });
-  };
+    setMyTeams([]);
+    setJoinRequests([]);
+    setBrowseTeams(isGuest ? BROWSE_DEMO_TEAMS : []);
+    if (!isGuest) loadTeamsData();
+  }, [isGuest, activeUser?.email, activeUser?.user_id]);
 
   const handleCreateTeam = async (e) => {
     e.preventDefault();
@@ -188,13 +167,9 @@ export default function TeamsPage({
       onRequireAuth?.("create or join a team");
       return;
     }
+    if (busy || !selectedOpportunity) return;
     setFeedback({ type: "", text: "" });
-
-    if (isDemoToken()) {
-      createTeamLocally();
-      return;
-    }
-
+    setBusy(true);
     try {
       const res = await apiRequest("/students/teams", {
         method: "POST",
@@ -212,56 +187,27 @@ export default function TeamsPage({
       await loadTeamsData();
       setActiveSubTab("my-team");
     } catch (err) {
-      if (shouldFallbackLocally(err)) {
-        createTeamLocally();
-      } else {
-        setFeedback({ type: "error", text: err.message });
-      }
+      setFeedback({ type: "error", text: err.message || "Unable to create team." });
+    } finally {
+      setBusy(false);
     }
-  };
-
-  const sendJoinRequestLocally = () => {
-    const targetTeam = browseTeams.find((t) => t.team_id === requestingTeamId);
-    const nextRequests = [
-      {
-        request_id: Date.now(),
-        team_id: requestingTeamId,
-        team_name: targetTeam?.name || "Team",
-        status: "pending",
-        message: requestMessage.trim(),
-      },
-      ...joinRequests,
-    ];
-
-    setJoinRequests(nextRequests);
-    persistTeamsState(browseTeams, myTeams, nextRequests);
-
-    setRequestingTeamId(null);
-    setRequestMessage("");
-    setFeedback({
-      type: "success",
-      text: "Join request sent and saved to your account.",
-    });
   };
 
   const handleSendJoinRequest = async (e) => {
     e.preventDefault();
-    if (!requestingTeamId) return;
-    setFeedback({ type: "", text: "" });
-
-    if (isDemoToken()) {
-      sendJoinRequestLocally();
+    if (isGuest || busy || !requestingTeamId) return;
+    if (joinRequests.some((request) => String(request.team_id) === String(requestingTeamId))) {
+      setFeedback({ type: "error", text: "You have already submitted a request to this team." });
       return;
     }
-
+    setFeedback({ type: "", text: "" });
+    setBusy(true);
     try {
       const res = await apiRequest(
         `/students/teams/${requestingTeamId}/join-requests`,
         {
           method: "POST",
-          body: JSON.stringify({
-            message: requestMessage.trim() || null,
-          }),
+          body: JSON.stringify({ message: requestMessage.trim() || null }),
         }
       );
       setFeedback({ type: "success", text: res.message || "Join request sent!" });
@@ -269,11 +215,9 @@ export default function TeamsPage({
       setRequestMessage("");
       await loadTeamsData();
     } catch (err) {
-      if (shouldFallbackLocally(err)) {
-        sendJoinRequestLocally();
-      } else {
-        setFeedback({ type: "error", text: err.message });
-      }
+      setFeedback({ type: "error", text: err.message || "Unable to send request." });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -322,6 +266,24 @@ export default function TeamsPage({
 
         <button
           type="button"
+          onClick={() => {
+            if (isGuest) {
+              onRequireAuth?.("find teammates");
+              return;
+            }
+            setActiveSubTab("teammates");
+          }}
+          className={`rounded-full border px-3.5 py-1 text-xs font-medium cursor-pointer ${
+            activeSubTab === "teammates"
+              ? "border-slate-700 bg-slate-200 font-semibold text-slate-900"
+              : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          Find teammates
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab("my-team")}
           className={`rounded-full border px-3.5 py-1 text-xs font-medium cursor-pointer ${
             activeSubTab === "my-team"
@@ -355,6 +317,9 @@ export default function TeamsPage({
         </p>
       )}
 
+      {teamsError && <p role="alert" className="mt-3 text-sm text-red-600">{teamsError}</p>}
+      {teamsLoading && !isGuest && <p className="mt-3 text-sm text-slate-500">Loading teams...</p>}
+
       {/* Create Team Form Card */}
       {showCreateModal && (
         <form
@@ -382,16 +347,24 @@ export default function TeamsPage({
 
             <div>
               <label className="block text-xs font-semibold text-slate-800 mb-1">
-                Hackathon / Opportunity ID
+                Hackathon / Opportunity
               </label>
-              <input
-                type="number"
+              <select
                 required
-                min={1}
+                disabled={opportunitiesLoading || !!opportunitiesError}
                 value={opportunityId}
                 onChange={(e) => setOpportunityId(e.target.value)}
                 className="w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-slate-700 focus:bg-white focus:outline-none"
-              />
+              >
+                <option value="">{opportunitiesLoading ? "Loading opportunities..." : "Select an opportunity"}</option>
+                {teamOpportunities.map((item) => (
+                  <option key={item.id} value={item.id}>{item.title}</option>
+                ))}
+              </select>
+              {opportunitiesError && <p role="alert" className="mt-1 text-xs text-red-600">{opportunitiesError}</p>}
+              {!opportunitiesLoading && !opportunitiesError && teamOpportunities.length === 0 && (
+                <p className="mt-1 text-xs text-slate-500">No eligible opportunities available.</p>
+              )}
             </div>
 
             <div>
@@ -402,7 +375,7 @@ export default function TeamsPage({
                 type="number"
                 required
                 min={2}
-                max={20}
+                max={memberLimit}
                 value={maxMembers}
                 onChange={(e) => setMaxMembers(e.target.value)}
                 className="w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-slate-700 focus:bg-white focus:outline-none"
@@ -426,7 +399,8 @@ export default function TeamsPage({
           <div className="flex gap-2.5">
             <button
               type="submit"
-              className="rounded-md border border-slate-700 bg-slate-200 px-4 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-300 cursor-pointer"
+              disabled={busy || !selectedOpportunity || opportunitiesLoading}
+              className="disabled:opacity-40 rounded-md border border-slate-700 bg-slate-200 px-4 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-300 cursor-pointer"
             >
               Save team
             </button>
@@ -461,7 +435,8 @@ export default function TeamsPage({
           <div className="flex gap-2.5">
             <button
               type="submit"
-              className="rounded-md border border-slate-700 bg-slate-200 px-4 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-300 cursor-pointer"
+              disabled={busy || teamsLoading || !!teamsError}
+              className="disabled:opacity-40 rounded-md border border-slate-700 bg-slate-200 px-4 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-300 cursor-pointer"
             >
               Send request
             </button>
@@ -479,7 +454,7 @@ export default function TeamsPage({
       {/* Sub-tab 1: Browse Teams */}
       {activeSubTab === "browse" && (
         <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-3">
-          {browseTeams.length === 0 && (
+          {!teamsLoading && !teamsError && browseTeams.length === 0 && (
             <div className="rounded-xl border border-slate-300 bg-white p-8 text-center text-sm text-slate-500 md:col-span-3">
               No open teams yet. Be the first: click{" "}
               <span className="font-semibold text-slate-800">+ Create team</span>.
@@ -488,6 +463,7 @@ export default function TeamsPage({
           {browseTeams.map((team) => {
             const count = team.member_count ?? 1;
             const isFull = count >= team.max_members;
+            const existingRequest = joinRequests.find((request) => String(request.team_id) === String(team.team_id));
             return (
               <article
                 key={team.team_id}
@@ -515,7 +491,7 @@ export default function TeamsPage({
                 <div className="mt-4">
                   <button
                     type="button"
-                    disabled={isFull || !team.is_open}
+                    disabled={busy || teamsLoading || !!teamsError || isFull || !team.is_open || !!existingRequest}
                     onClick={() => {
                       if (isGuest) {
                         onRequireAuth?.("create or join a team");
@@ -525,12 +501,47 @@ export default function TeamsPage({
                     }}
                     className="rounded-md border border-slate-700 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                   >
-                    Request to join
+                    {existingRequest ? (existingRequest.status === "pending" ? "Request pending" : `Request ${existingRequest.status}`) : isFull ? "Team full" : "Request to join"}
                   </button>
                 </div>
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Students looking for a team */}
+      {activeSubTab === "teammates" && (
+        <div className="mt-6">
+          <h2 className="text-base font-bold text-slate-900">Students looking for a team</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Students who enabled Looking for a team in their profile.
+          </p>
+          {teammatesLoading ? (
+            <p className="mt-4 text-sm text-slate-500">Loading teammates...</p>
+          ) : teammatesError ? (
+            <p role="alert" className="mt-4 text-sm text-red-600">{teammatesError}</p>
+          ) : teammates.length === 0 ? (
+            <div className="mt-4 rounded-xl border border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+              No students are looking for a team right now.
+            </div>
+          ) : (
+            <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-3">
+              {teammates.map((student) => (
+                <article key={student.user_id} className="rounded-xl border border-slate-300 bg-white p-5 break-words">
+                  <h3 className="text-sm font-bold text-slate-900">{student.full_name}</h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {[student.major, student.university, student.city].filter(Boolean).join(" · ")}
+                  </p>
+                  {student.bio && <p className="mt-3 text-sm text-slate-700">{student.bio}</p>}
+                  <h4 className="mt-4 text-xs font-semibold text-slate-800">Skills</h4>
+                  <p className="mt-1 text-xs text-slate-600">{student.skills?.join(", ") || "Not specified"}</p>
+                  <h4 className="mt-3 text-xs font-semibold text-slate-800">Interests</h4>
+                  <p className="mt-1 text-xs text-slate-600">{student.interests?.join(", ") || "Not specified"}</p>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

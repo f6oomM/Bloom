@@ -68,7 +68,10 @@ function formatShortDate(dateStr) {
   });
 }
 
-function derivePillLabel(title) {
+function derivePillLabel(title, type) {
+  const labels = { hackathon: "Hackathon", workshop: "Workshop", volunteer: "Volunteer",
+    seminar: "Seminar", internship: "Internship", coop: "Co-op" };
+  if (labels[type]) return labels[type];
   const lower = (title || "").toLowerCase();
   if (lower.includes("hackathon")) return "Hackathon";
   if (lower.includes("workshop")) return "Workshop";
@@ -82,8 +85,13 @@ function derivePillLabel(title) {
 export default function CalendarPage() {
   const activeUser = getStoredUser();
   const [events, setEvents] = useState([]);
-  const [currentDate, setCurrentDate] = useState(new Date(2026, 11, 1)); // Dec 2026
+  const [currentDate, setCurrentDate] = useState(new Date());
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [editingId, setEditingId] = useState(null);
+  const [reminderValue, setReminderValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const demo = isDemoToken();
 
   useEffect(() => {
     let active = true;
@@ -114,33 +122,10 @@ export default function CalendarPage() {
       try {
         const data = await apiRequest("/students/calendar");
         if (active) {
-          const apiMapped = data.map((ev) => ({
-            ...ev,
-            pill_label: derivePillLabel(ev.title),
-          }));
-          const localExtra = hasSavedEvents
-            ? savedAccount.calendarEvents.filter(
-                (localEv) =>
-                  !apiMapped.some(
-                    (apiEv) =>
-                      apiEv.opportunity_id === localEv.opportunity_id ||
-                      apiEv.title === localEv.title
-                  )
-              )
-            : [];
-          const merged = [...apiMapped, ...localExtra];
-          setEvents(merged);
-          saveAccountData({ calendarEvents: merged }, user);
+          setEvents(data.map((ev) => ({ ...ev, pill_label: derivePillLabel(ev.title, ev.type) })));
         }
-      } catch {
-        if (active) {
-          setEvents(
-            fallbackEvents.map((ev) => ({
-              ...ev,
-              pill_label: ev.pill_label || derivePillLabel(ev.title),
-            }))
-          );
-        }
+      } catch (err) {
+        if (active) setError(err.message || "Unable to load calendar.");
       } finally {
         if (active) setLoading(false);
       }
@@ -157,15 +142,38 @@ export default function CalendarPage() {
         await apiRequest(`/students/calendar/${eventId}`, {
           method: "DELETE",
         });
-      } catch {
-        // Remove locally even if backend rejects demo token or is offline
+      } catch (err) {
+        setError(err.message);
+        return;
       }
     }
     setEvents((prev) => {
       const next = prev.filter((e) => e.event_id !== eventId);
-      saveAccountData({ calendarEvents: next }, getStoredUser());
+      if (demo) saveAccountData({ calendarEvents: next }, getStoredUser());
       return next;
     });
+  };
+
+  const openReminder = (ev) => {
+    const date = ev.remind_at ? new Date(ev.remind_at) : null;
+    setReminderValue(date ? new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "");
+    setEditingId(ev.event_id);
+    setError("");
+  };
+
+  const updateReminder = async (eventId, clear = false) => {
+    if (!clear && !reminderValue) { setError("Choose a reminder date and time."); return; }
+    setBusy(true);
+    setError("");
+    try {
+      const data = await apiRequest(`/students/calendar/${eventId}/reminder`, {
+        method: "PATCH",
+        body: JSON.stringify({ remind_at: clear ? null : new Date(reminderValue).toISOString() }),
+      });
+      setEvents(prev => prev.map(ev => ev.event_id === eventId ? { ...ev, remind_at: data.remind_at } : ev));
+      setEditingId(null);
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
   };
 
   const year = currentDate.getFullYear();
@@ -198,6 +206,7 @@ export default function CalendarPage() {
       <h1 className="text-2xl font-bold text-slate-900">My Calendar</h1>
       <p className="mt-1 text-sm text-slate-500">Events you saved</p>
 
+      {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Monthly Grid */}
         <section className="lg:col-span-8">
@@ -301,9 +310,25 @@ export default function CalendarPage() {
 
                   {ev.remind_at && (
                     <p className="mt-1.5 text-[11px] text-slate-700">
-                      ⏰ Reminder: {formatShortDate(ev.remind_at)}
+                      ⏰ Reminder: {new Date(ev.remind_at).toLocaleString("en-US")}
                     </p>
                   )}
+                  {!demo && (editingId === ev.event_id ? (
+                    <div className="mt-2 space-y-2">
+                      <label className="block text-xs font-medium text-slate-700" htmlFor={`reminder-${ev.event_id}`}>Reminder date and time</label>
+                      <input id={`reminder-${ev.event_id}`} type="datetime-local" lang="en-US" value={reminderValue}
+                        onChange={e => setReminderValue(e.target.value)} className="w-full rounded border border-slate-300 p-1 text-xs" />
+                      <div className="flex flex-wrap gap-2 text-xs">
+                        <button type="button" disabled={busy} onClick={() => updateReminder(ev.event_id)} className="rounded border px-2 py-1 cursor-pointer">Save reminder</button>
+                        <button type="button" disabled={busy} onClick={() => setEditingId(null)} className="rounded border px-2 py-1 cursor-pointer">Cancel</button>
+                        {ev.remind_at && <button type="button" disabled={busy} onClick={() => updateReminder(ev.event_id, true)} className="text-red-600 cursor-pointer">Remove reminder</button>}
+                      </div>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={() => openReminder(ev)} className="mt-2 text-xs font-semibold text-slate-700 underline cursor-pointer">
+                      {ev.remind_at ? "Edit reminder" : "Set reminder"}
+                    </button>
+                  ))}
                 </div>
               ))}
             </div>

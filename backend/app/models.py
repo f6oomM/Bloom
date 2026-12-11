@@ -84,6 +84,13 @@ opportunity_interests = Table(
 )
 
 
+opportunity_skills = Table(
+    "opportunity_skills", Base.metadata,
+    Column("opportunity_id", ForeignKey("opportunities.id", ondelete="CASCADE"), primary_key=True),
+    Column("skill_id", ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 # ---------- accounts and profiles ----------
 class User(Base):
     __tablename__ = "users"
@@ -147,6 +154,8 @@ class OrganizationProfile(Base):
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
+    industry: Mapped[str | None] = mapped_column(String(100))
+    contact_email: Mapped[str | None] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text)
     website: Mapped[str | None] = mapped_column(String(255))
     city: Mapped[str | None] = mapped_column(String(100))
@@ -194,6 +203,7 @@ class Opportunity(Base):
 
     organization = relationship("OrganizationProfile", back_populates="opportunities")
     interests = relationship("Interest", secondary=opportunity_interests)
+    skills = relationship("Skill", secondary=opportunity_skills)
     applications = relationship("Application", back_populates="opportunity", cascade="all, delete-orphan")
     teams = relationship("Team", back_populates="opportunity", cascade="all, delete-orphan")
 

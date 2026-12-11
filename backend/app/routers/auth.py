@@ -16,11 +16,12 @@ import jwt
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from .. import models
+from ..notifications import notify_admins
 
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -55,6 +56,14 @@ class OrganizationRegister(BaseModel):
     industry: str = Field(min_length=2, max_length=100)
     contact_email: str = Field(max_length=255)
     password: str = Field(min_length=8, max_length=20)
+
+    @field_validator("industry")
+    @classmethod
+    def validate_industry(cls, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Industry must contain at least 2 characters.")
+        return value
 
 
 class VerifyOTP(BaseModel):
@@ -370,11 +379,14 @@ def register_organization(
 
     user.organization_profile = models.OrganizationProfile(
         name=data.organization_name.strip(),
+        industry=data.industry,
+        contact_email=email,
         approval_status=models.ReviewStatus.pending
     )
 
     try:
         db.add(user)
+        notify_admins(db, f"New organization awaiting approval: {user.organization_profile.name}.")
         db.commit()
 
     except Exception:
