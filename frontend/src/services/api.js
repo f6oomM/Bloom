@@ -1,4 +1,4 @@
-const API_BASE = "/api";
+const API_BASE = import.meta.env?.VITE_API_URL || "/api";
 const REGISTERED_STUDENTS_KEY = "bloom_registered_students";
 
 export function getToken() {
@@ -13,66 +13,6 @@ export function isBuiltInDemoStudent(user = getStoredUser()) {
   return user?.email?.trim().toLowerCase() === "faisal.alotaibi@bloom.test";
 }
 
-export function getRegisteredStudents() {
-  try {
-    return JSON.parse(localStorage.getItem(REGISTERED_STUDENTS_KEY) || "[]");
-  } catch {
-    return [];
-  }
-}
-
-export function registerLocalStudent({ full_name, university, email, password }) {
-  const cleanEmail = String(email || "").trim().toLowerCase();
-  if (!cleanEmail) return null;
-
-  const current = getRegisteredStudents();
-  const existingIndex = current.findIndex(
-    (item) => String(item.email || "").toLowerCase() === cleanEmail
-  );
-
-  const accountRecord = {
-    user_id: existingIndex >= 0 ? current[existingIndex].user_id : Date.now(),
-    full_name: full_name || cleanEmail.split("@")[0],
-    university: university || "",
-    email: cleanEmail,
-    password: password || "",
-    role: "student",
-  };
-
-  const next =
-    existingIndex >= 0
-      ? current.map((item, idx) => (idx === existingIndex ? accountRecord : item))
-      : [...current, accountRecord];
-
-  localStorage.setItem(REGISTERED_STUDENTS_KEY, JSON.stringify(next));
-  return accountRecord;
-}
-
-export function findLocalStudentLogin(email, password) {
-  const cleanEmail = String(email || "").trim().toLowerCase();
-  if (!cleanEmail) return null;
-
-  const found = getRegisteredStudents().find(
-    (item) => String(item.email || "").toLowerCase() === cleanEmail
-  );
-  if (!found) return null;
-
-  if (found.password && password && found.password !== password) {
-    return { error: "Incorrect password for this account." };
-  }
-
-  return {
-    session: {
-      access_token: "demo-token",
-      user_id: found.user_id,
-      full_name: found.full_name,
-      university: found.university,
-      email: found.email,
-      role: "student",
-    },
-  };
-}
-
 export function setAuthSession({
   access_token,
   user_id,
@@ -81,6 +21,10 @@ export function setAuthSession({
   full_name,
   university,
 }) {
+  if (typeof access_token !== "string" || !access_token.trim() || isDemoToken(access_token) ||
+      !Number.isInteger(user_id) || !email || !["student", "organization", "admin"].includes(role)) {
+    throw new Error("Invalid authentication response. Please log in again.");
+  }
   localStorage.setItem("bloom_token", access_token);
   localStorage.setItem(
     "bloom_user",
@@ -99,6 +43,37 @@ export function getStoredUser() {
 export function clearAuthSession() {
   localStorage.removeItem("bloom_token");
   localStorage.removeItem("bloom_user");
+}
+
+// Remove obsolete offline-registration credentials (including stored passwords).
+export async function restoreAuthSession() {
+  localStorage.removeItem(REGISTERED_STUDENTS_KEY);
+  const token = getToken();
+  if (isDemoToken(token)) {
+    clearAuthSession();
+    return null;
+  }
+  try {
+    // Trust the server, never the cached user's role or identity.
+    const account = await apiRequest("/auth/me");
+    if (getToken() !== token) return null;
+    const session = { access_token: token, user_id: account.id, email: account.email, role: account.role };
+    setAuthSession(session);
+    return session;
+  } catch (error) {
+    if (getToken() === token) clearAuthSession();
+    throw error;
+  }
+}
+
+export async function endAuthSession() {
+  const token = getToken();
+  // apiRequest captures the token before clearing local state.
+  const revocation = !isDemoToken(token)
+    ? apiRequest("/auth/logout", { method: "POST" }).catch(() => {})
+    : Promise.resolve();
+  clearAuthSession();
+  await revocation;
 }
 
 function getAccountKey(user) {

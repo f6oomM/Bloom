@@ -2,16 +2,14 @@ import { useState } from "react";
 import {
   apiRequest,
   isBackendUnavailable,
-  findLocalStudentLogin,
-  registerLocalStudent,
   setAuthSession,
 } from "../../services/api";
 
-export default function AuthPage({ onAuthSuccess, onBrowseOpportunities }) {
+export default function AuthPage({ onAuthSuccess, onBrowseOpportunities, initialError = "" }) {
   // Login state
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
-  const [loginError, setLoginError] = useState("");
+  const [loginError, setLoginError] = useState(initialError);
   const [loginLoading, setLoginLoading] = useState(false);
 
   // Register state
@@ -47,26 +45,9 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities }) {
       setAuthSession(data);
       onAuthSuccess(data);
     } catch (err) {
-      if (isBackendUnavailable(err)) {
-        const localMatch = findLocalStudentLogin(loginEmail, loginPassword);
-        if (localMatch?.error) {
-          setLoginError(localMatch.error);
-          return;
-        }
-        if (localMatch?.session) {
-          setAuthSession(localMatch.session);
-          onAuthSuccess(localMatch.session);
-          return;
-        }
-        setLoginError(
-          "Backend is not running, so account lookup is unavailable. Use Create an account on the right to create a new student account."
-        );
-      } else {
-        setLoginError(
-          err?.message ||
-            "No account found with these credentials. Please create an account first."
-        );
-      }
+      setLoginError(isBackendUnavailable(err)
+        ? "Cannot reach the server. Please try again."
+        : err?.message || "Unable to log in. Please try again.");
     } finally {
       setLoginLoading(false);
     }
@@ -89,12 +70,8 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities }) {
             password: regPassword,
           }),
         });
-        if (res?.access_token) {
-          setAuthSession(res);
-          onAuthSuccess(res);
-          return;
-        }
         setPendingEmail(regEmail.trim());
+        setRegPassword("");
         setOtp("");
         setOtpError("");
         setOtpMessage(
@@ -116,26 +93,9 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities }) {
         );
       }
     } catch (err) {
-      if (isBackendUnavailable(err) && role === "student") {
-        const created = registerLocalStudent({
-          full_name: fullName.trim(),
-          university: universityOrIndustry.trim(),
-          email: regEmail.trim(),
-          password: regPassword,
-        });
-        const demoSession = {
-          access_token: "demo-token",
-          user_id: created?.user_id || Date.now(),
-          full_name: fullName.trim(),
-          university: universityOrIndustry.trim(),
-          email: regEmail.trim(),
-          role: "student",
-        };
-        setAuthSession(demoSession);
-        onAuthSuccess(demoSession);
-        return;
-      }
-      setRegError(err.message);
+      setRegError(isBackendUnavailable(err)
+        ? "Cannot reach the server. Please check your email or try again."
+        : err?.message || "Unable to register. Please try again.");
     } finally {
       setRegLoading(false);
     }
@@ -257,9 +217,6 @@ export default function AuthPage({ onAuthSuccess, onBrowseOpportunities }) {
                 {loginLoading ? "Logging in..." : "Log in"}
               </button>
 
-              <p className="text-xs text-slate-500">
-                Demo student: <span className="font-mono">faisal.alotaibi@bloom.test</span>
-              </p>
             </form>
           </section>
 

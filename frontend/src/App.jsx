@@ -9,7 +9,7 @@ import CalendarPage from './pages/student/CalendarPage'
 import TeamsPage from './pages/student/TeamsPage'
 import NotificationsPage from './pages/student/NotificationsPage'
 import StudentProfile from './pages/student/StudentProfile'
-import { apiRequest, isDemoToken, clearAuthSession, getAccountData, getStoredUser, imageSrc, saveAccountData, uploadImage } from './services/api'
+import { apiRequest, isDemoToken, restoreAuthSession, endAuthSession, setAuthSession, getAccountData, getStoredUser, imageSrc, saveAccountData, uploadImage } from './services/api'
 
 const API = import.meta.env.VITE_API_URL || '/api'
 const titleCase = value => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())
@@ -151,18 +151,33 @@ function App() {
   }, [session, role, page])
 
   const [portalMode, setPortalMode] = useState('student') // 'student' | 'staff' | 'auth'
-  const [studentUser, setStudentUser] = useState(() => {
-    const saved = getStoredUser()
-    return saved?.role === 'student' ? saved : null
-  })
+  const [studentUser, setStudentUser] = useState(null)
   const [studentTab, setStudentTab] = useState('opportunities')
   const [selectedStudentOpp, setSelectedStudentOpp] = useState(null)
-  const [studentDisplayName, setStudentDisplayName] = useState(() => {
-    const saved = getStoredUser()
-    if (saved?.role !== 'student') return 'Guest'
-    const savedProfile = getAccountData(saved)?.profile
-    return savedProfile?.full_name || saved.full_name || saved.email || 'Student'
-  })
+  const [studentDisplayName, setStudentDisplayName] = useState('Guest')
+  const [restoringSession, setRestoringSession] = useState(true)
+  const [sessionError, setSessionError] = useState('')
+  useEffect(() => {
+    let active = true
+    restoreAuthSession().then(saved => {
+      if (!active || !saved) return
+      if (saved.role === 'student') {
+        setStudentUser(saved)
+        setStudentDisplayName(getAccountData(saved)?.profile?.full_name || saved.email || 'Student')
+        setPortalMode('student')
+      } else {
+        setSession(saved)
+        setPortalMode('staff')
+        setPage('Dashboard')
+      }
+    }).catch(() => {
+      if (active) {
+        setSessionError('Your session could not be verified. Please log in again.')
+        setPortalMode('auth')
+      }
+    }).finally(() => { if (active) setRestoringSession(false) })
+    return () => { active = false }
+  }, [])
   const [unreadNotifs, setUnreadNotifs] = useState(0)
   const [authPromptAction, setAuthPromptAction] = useState('')
 
@@ -252,12 +267,12 @@ function App() {
     try {
       const result = await request('/auth/login', null, 'POST', { email, password })
       if (!['admin', 'organization'].includes(result.role) || !result.access_token) throw new Error('An administrator or organization account is required.')
-      setSession(result); setPassword(''); setPage('Dashboard')
+      setAuthSession(result); setSession(result); setPassword(''); setPage('Dashboard')
     } catch (e) { setMessage(e.message) } finally { setBusy(false) }
   }
   async function logout() {
     setBusy(true)
-    try { await api('/auth/logout', 'POST') } catch { /* Clear the local session even if the server is unavailable. */ }
+    await endAuthSession()
     setSession(null); setOrganizations([]); setOpportunities([]); setUsers([]); setApplications([]); setNotifications([]); setSelected(null); setEditing(null); setForm(emptyForm()); setMessage(''); setLoaded(false); setBusy(false)
   }
   function navigate(next) { setPage(next); setSelected(null); setMessage(''); setFormErrors({}); setFormError(''); if (next === 'Add Opportunity') { setEditing(null); setForm(emptyForm()) } }
@@ -372,10 +387,16 @@ function App() {
     )
   }
 
+  if (restoringSession) return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-600" role="status">Checking your session...</div>
+  )
+
   if (portalMode === 'auth') {
     return (
       <AuthPage
+        initialError={sessionError}
         onAuthSuccess={(authData) => {
+          setSessionError('')
           if (authData.role === 'student') {
             const savedProfile = getAccountData(authData)?.profile
             setUnreadNotifs(0)
@@ -418,7 +439,7 @@ function App() {
           studentName={studentDisplayName}
           unreadCount={studentUser ? unreadNotifs : 0}
           onLogout={() => {
-            clearAuthSession()
+            void endAuthSession()
             setUnreadNotifs(0)
             setStudentUser(null)
             setStudentDisplayName('Guest')
