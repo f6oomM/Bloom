@@ -2,7 +2,7 @@ const API_BASE = import.meta.env?.VITE_API_URL || "/api";
 const REGISTERED_STUDENTS_KEY = "bloom_registered_students";
 
 export function getToken() {
-  return localStorage.getItem("bloom_token");
+  return sessionStorage.getItem("bloom_token");
 }
 
 export function isDemoToken(token = getToken()) {
@@ -25,8 +25,9 @@ export function setAuthSession({
       !Number.isInteger(user_id) || !email || !["student", "organization", "admin"].includes(role)) {
     throw new Error("Invalid authentication response. Please log in again.");
   }
-  localStorage.setItem("bloom_token", access_token);
-  localStorage.setItem(
+  if (getToken() !== access_token || getStoredUser()?.user_id !== user_id) clearAuthSession();
+  sessionStorage.setItem("bloom_token", access_token);
+  sessionStorage.setItem(
     "bloom_user",
     JSON.stringify({ user_id, email, role, full_name, university })
   );
@@ -34,20 +35,36 @@ export function setAuthSession({
 
 export function getStoredUser() {
   try {
-    return JSON.parse(localStorage.getItem("bloom_user") || "null");
+    return JSON.parse(sessionStorage.getItem("bloom_user") || "null");
   } catch {
     return null;
   }
 }
 
 export function clearAuthSession() {
-  localStorage.removeItem("bloom_token");
-  localStorage.removeItem("bloom_user");
+  sessionStorage.removeItem("bloom_token");
+  sessionStorage.removeItem("bloom_user");
+  clearAccountCache(sessionStorage);
 }
 
-// Remove obsolete offline-registration credentials (including stored passwords).
-export async function restoreAuthSession() {
+// Never migrate shared legacy credentials into a tab. Require a fresh login.
+function clearAccountCache(storage) {
+  for (let i = storage.length - 1; i >= 0; i--) {
+    const key = storage.key(i);
+    if (key?.startsWith("bloom_account_data_")) storage.removeItem(key);
+  }
+}
+
+function clearLegacyStorage() {
   localStorage.removeItem(REGISTERED_STUDENTS_KEY);
+  localStorage.removeItem("bloom_token");
+  localStorage.removeItem("bloom_user");
+  clearAccountCache(localStorage);
+}
+
+// Restore only this tab's session and verify it against the server.
+export async function restoreAuthSession() {
+  clearLegacyStorage();
   const token = getToken();
   if (isDemoToken(token)) {
     clearAuthSession();
@@ -77,25 +94,42 @@ export async function endAuthSession() {
 }
 
 function getAccountKey(user) {
-  const idPart =
-    user?.email?.trim().toLowerCase() ||
-    (user?.user_id ? `id_${user.user_id}` : "default_student");
-  return `bloom_account_data_${idPart}`;
+  const current = getStoredUser();
+  if (!getToken() || !current || !user || current.user_id !== user.user_id || current.email !== user.email) return null;
+  return `bloom_account_data_id_${current.user_id}`;
 }
 
 export function getAccountData(user = getStoredUser()) {
-  try {
-    return JSON.parse(localStorage.getItem(getAccountKey(user)) || "{}");
-  } catch {
-    return {};
-  }
+  const key = getAccountKey(user);
+  if (!key) return {};
+  try { return JSON.parse(sessionStorage.getItem(key) || "{}"); }
+  catch { return {}; }
 }
 
 export function saveAccountData(partialData, user = getStoredUser()) {
-  const current = getAccountData(user);
-  const next = { ...current, ...partialData };
-  localStorage.setItem(getAccountKey(user), JSON.stringify(next));
+  const key = getAccountKey(user);
+  if (!key) return {};
+  const next = { ...getAccountData(user), ...partialData };
+  sessionStorage.setItem(key, JSON.stringify(next));
   return next;
+}
+
+// Bind multi-step actions to the identity that owns the form.
+export function assertActiveSession(expected) {
+  const current = getStoredUser();
+  if (!expected?.access_token || isDemoToken(expected.access_token) ||
+      getToken() !== expected.access_token || current?.user_id !== expected.user_id ||
+      current?.email !== expected.email || current?.role !== expected.role) {
+    throw new Error("Your account session changed. Please reopen the page and log in again if needed.");
+  }
+  return expected.access_token;
+}
+
+export async function accountRequest(expected, path, options = {}) {
+  const token = assertActiveSession(expected);
+  const result = await apiRequest(path, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
+  assertActiveSession(expected);
+  return result;
 }
 
 // Turns the backend error body into a short readable sentence.

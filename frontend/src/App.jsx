@@ -9,7 +9,7 @@ import CalendarPage from './pages/student/CalendarPage'
 import TeamsPage from './pages/student/TeamsPage'
 import NotificationsPage from './pages/student/NotificationsPage'
 import StudentProfile from './pages/student/StudentProfile'
-import { apiRequest, isDemoToken, restoreAuthSession, endAuthSession, setAuthSession, getAccountData, getStoredUser, imageSrc, saveAccountData, uploadImage } from './services/api'
+import { apiRequest, isDemoToken, restoreAuthSession, endAuthSession, setAuthSession, accountRequest, imageSrc, uploadImage } from './services/api'
 
 const API = import.meta.env.VITE_API_URL || '/api'
 const titleCase = value => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())
@@ -163,7 +163,7 @@ function App() {
       if (!active || !saved) return
       if (saved.role === 'student') {
         setStudentUser(saved)
-        setStudentDisplayName(getAccountData(saved)?.profile?.full_name || saved.email || 'Student')
+        setStudentDisplayName(saved.email || 'Student')
         setPortalMode('student')
       } else {
         setSession(saved)
@@ -178,6 +178,14 @@ function App() {
     }).finally(() => { if (active) setRestoringSession(false) })
     return () => { active = false }
   }, [])
+  useEffect(() => {
+    if (!studentUser) return
+    let active = true
+    accountRequest(studentUser, '/students/me/profile').then(profile => {
+      if (active && profile.user_id === studentUser.user_id && profile.full_name) setStudentDisplayName(profile.full_name)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [studentUser])
   const [unreadNotifs, setUnreadNotifs] = useState(0)
   const [authPromptAction, setAuthPromptAction] = useState('')
 
@@ -398,11 +406,10 @@ function App() {
         onAuthSuccess={(authData) => {
           setSessionError('')
           if (authData.role === 'student') {
-            const savedProfile = getAccountData(authData)?.profile
             setUnreadNotifs(0)
             setStudentUser(authData)
             setStudentDisplayName(
-              savedProfile?.full_name || authData.full_name || authData.email || 'Student'
+              authData.full_name || authData.email || 'Student'
             )
             setPortalMode('student')
             setStudentTab('opportunities')
@@ -495,22 +502,12 @@ function App() {
 
         {studentTab === 'profile' && studentUser && (
           <StudentProfile
+            key={studentUser.access_token}
             studentUser={studentUser}
             onProfileUpdated={(name) => {
               const nextName = name || 'Student'
               setStudentDisplayName(nextName)
-              const currentUser = getStoredUser()
-              if (currentUser) {
-                saveAccountData(
-                  {
-                    profile: {
-                      ...(getAccountData(currentUser)?.profile || {}),
-                      full_name: nextName,
-                    },
-                  },
-                  currentUser
-                )
-              }
+
             }}
           />
         )}
