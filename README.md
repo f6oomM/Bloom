@@ -29,8 +29,9 @@ Bloom/
 |   |       `-- uploads.py           Picture upload (JPG, PNG, WEBP, max 2 MB)
 |   |-- uploads/                 Uploaded pictures (created automatically, not in Git)
 |   |-- database/
-|   |   |-- schema.sql           MySQL schema (16 tables)
-|   |   `-- seed.sql             Demo data (fictional accounts and opportunities)
+|   |   |-- schema.sql           MySQL schema (17 tables)
+|   |   |-- seed.sql             Demo data (fictional accounts and opportunities)
+|   |   `-- migrations/          Incremental updates for existing databases
 |   `-- tests/                   Automated tests (pytest, use a temporary SQLite database)
 |       |-- conftest.py              Shared test setup
 |       `-- test_*.py                Health, auth/OTP, notifications, security, images, teams, ...
@@ -65,68 +66,108 @@ Need a new table or column? Ask Fatimah, or open a pull request that changes bot
 ## Getting started
 
 ### 1. Database (MySQL 8)
-Open the MySQL client and log in as root:
+Start the MySQL service. Use MySQL Workbench or open the MySQL command-line client as root:
 
     mysql -u root -p
 
-Then, inside the `mysql>` prompt (use forward slashes in the path, also on Windows):
+**Fresh installation only:** run `backend/database/schema.sql` and then `backend/database/seed.sql` (optional demo data). In the MySQL command-line client, use forward slashes in the path, including on Windows:
 
     source C:/path/to/Bloom/backend/database/schema.sql
     source C:/path/to/Bloom/backend/database/seed.sql
+
+In Workbench, open and execute the SQL files in the same order. The schema creates the `bloom` database with 17 tables. Create the application database user if it does not already exist:
+
     CREATE USER 'bloom_user'@'localhost' IDENTIFIED BY 'choose-a-password';
     GRANT ALL ON bloom.* TO 'bloom_user'@'localhost';
-    exit
 
-`SHOW TABLES;` should list 16 tables after `schema.sql`.
+Use the same password in the backend environment configuration. The schema and seed files are intended for a fresh database; do not rerun them over an existing populated database.
 
-`seed.sql` is optional demo data (all fictional): 28 accounts and 26 opportunities in the 13 regional capitals of Saudi Arabia, with applications, teams and notifications. Before running it, open the file and replace `PASTE_BCRYPT_HASH_HERE` if it is still there. The hash must be made with bcrypt, for example (after step 2 below):
+The optional seed contains 28 fictional accounts and 26 opportunities in the 13 regional capitals of Saudi Arabia, along with applications, teams and notifications. It uses a shared demo bcrypt hash. If you change the demo password, generate the corresponding hash after installing the backend dependencies and replace the `SET @pw` value in the seed file:
 
     python -c "import bcrypt; print(bcrypt.hashpw(b'Demo@1234', bcrypt.gensalt()).decode())"
 
-To start over: `DROP DATABASE bloom;` and run `schema.sql` and `seed.sql` again.
+Demo dates are fixed in the seed; some application deadlines may have passed.
 
-**Already have the database from before the picture feature?** Add the two new columns once (do not drop your data):
+**Database upgrades:** stop the application and back up the database before applying migrations. Keep the backup outside the repository. Do not drop the database or rerun the seed.
+
+If the earlier picture columns are missing, add only the missing columns, once:
 
     USE bloom;
     ALTER TABLE opportunities ADD COLUMN image_url VARCHAR(255) NULL AFTER city;
     ALTER TABLE student_profiles ADD COLUMN photo_url VARCHAR(255) NULL AFTER linkedin_url;
 
+Apply the following migrations in order, if not already applied:
+
+1. `backend/database/migrations/001_opportunity_skills.sql` — adds the opportunity-to-skill link table (safe to run again if the table already exists).
+2. `backend/database/migrations/002_organization_contact.sql` — adds `industry` and `contact_email` to organization profiles. Run only once if both columns are missing. If only one is missing, execute only the corresponding `ADD COLUMN` clause.
+
+Use Workbench or the `source` command to run these files. Verify the updated database:
+
+    SHOW TABLES FROM bloom;
+    SHOW COLUMNS FROM bloom.organization_profiles
+      WHERE Field IN ('industry', 'contact_email');
+
+Expect 17 tables and both organization columns. New fields are optional for existing rows; contact email falls back to the account email. New installations already include these changes and do not need the migrations. The picture files in `backend/uploads/` are local; copy them separately if backing up or moving an existing database.
+
 ### 2. Backend
+
+From the repository root (Windows Git Bash):
+
     cd backend
     python -m venv .venv
-    .venv\Scripts\activate          # Windows   (Mac/Linux: source .venv/bin/activate)
-    pip install -r requirements.txt
-    cp .env.example .env            # Windows PowerShell: copy .env.example .env
-    uvicorn app.main:app --reload
+    source .venv/Scripts/activate
+    python -m pip install -r requirements.txt
+    [ -f .env ] || cp .env.example .env
+
+For Windows PowerShell, use `.venv\\Scripts\\Activate.ps1` and `Copy-Item .env.example .env`. For macOS/Linux, activate with `source .venv/bin/activate`. Create `.env` only if you do not already have one; do not overwrite an existing configuration.
 
 Edit `.env` before starting the server:
-- `DATABASE_URL=mysql+pymysql://bloom_user:YOUR_PASSWORD@localhost:3306/bloom`
-- `JWT_SECRET_KEY=` a long random string. Create one with `python -c "import secrets; print(secrets.token_hex(32))"`. The name must be exactly `JWT_SECRET_KEY`, otherwise login fails with "Authentication service is not configured".
-- `SMTP_EMAIL` and `SMTP_APP_PASSWORD` are needed for the student email verification code. Without them, student sign-up shows "Unable to send verification email". Use a Gmail account with 2-Step Verification on, then create an App Password at https://myaccount.google.com/apppasswords. Write the 16 characters without spaces. Organization sign-up does not need email.
-- `CORS_ORIGINS` is optional (comma separated). The default allows the Vite dev server (`http://localhost:5173`).
+- `DATABASE_URL=mysql+pymysql://bloom_user:YOUR_PASSWORD@localhost:3306/bloom` (URL-encode special characters in the password).
+- `JWT_SECRET_KEY=` a long random string. Create one with `python -c "import secrets; print(secrets.token_hex(32))"`. The name must be exactly `JWT_SECRET_KEY`.
+- `SMTP_EMAIL` and `SMTP_APP_PASSWORD` are needed for student email verification. Use a Gmail account with 2-Step Verification enabled and an App Password from https://myaccount.google.com/apppasswords. Write the app password without spaces. Organization sign-up does not need email verification.
+- `CORS_ORIGINS` is optional (comma separated). The default allows the local Vite development server.
 
-Restart uvicorn after changing `.env`; it does not reload it by itself.
+Start the backend in its own terminal (from `backend/`):
 
-Open http://localhost:8000/docs (Swagger UI). `GET /health` should return `{"status":"ok"}`.
+    python -m uvicorn app.main:app --reload
 
-Run the tests (from `backend/`): `python -m pytest -q tests`. They use a temporary SQLite file, never your MySQL data, and send no real emails.
+Restart uvicorn after changing `.env`. Open http://localhost:8000/docs (Swagger UI). `GET /health` should return `{"status":"ok"}`.
 
-Alternative to running `schema.sql`: `python -m app.init_db` creates the tables from the models.
+Run all backend tests from `backend/`:
+
+    python -m pytest -v
+
+The tests use temporary SQLite databases rather than the live MySQL demo database and mock email delivery.
+
+Alternative for creating empty tables: `python -m app.init_db` creates missing tables from the models in an existing configured database. It does not migrate existing columns or load demo data.
 
 ### 3. Frontend
+
+In a separate terminal, from the repository root:
+
     cd frontend
     npm install
     npm run dev
 
-Open http://localhost:5173. Requests that start with `/api` are forwarded to the backend on port 8000 (see `frontend/vite.config.js`), so start the backend first.
+Use a Node.js version compatible with the installed Vite version. If the repository contains a package lock, `npm ci` is preferred for a reproducible clean install.
+
+Open http://localhost:5173. Requests beginning with `/api` are forwarded to port 8000 by the Vite development proxy, so start the backend first.
+
+Run frontend tests and the production build from `frontend/`:
+
+    node --test tests/*.test.mjs
+    npm run build
+
+The Node.js tests use the built-in test runner; no extra testing library is required. The build verifies compilation, not deployment configuration.
 
 ### How the main flows work
 - **Student sign-up:** register, receive a 6-digit code by email (valid 10 minutes, 5 attempts, "Send a new code" after 1 minute), enter it, then log in. A student who is not verified cannot log in.
 - **Organization sign-up:** can log in immediately, but cannot post opportunities until an admin approves the organization. A new or edited opportunity also needs admin approval before students see it.
-- **Notifications:** created when an application status changes, when someone asks to join your team, when a team leader answers, and when an admin approves or rejects an organization or opportunity. Organizations read theirs on the Notifications page.
-- **Teams:** students create a team for an opportunity, others find it under Browse teams and send a request, and the team leader accepts or declines under My team.
+- **Notifications:** in-app alerts cover application submissions and status changes, team requests and decisions, organization registrations, opportunity submissions and resubmissions, and approval decisions. Students can save events and set, edit or cancel reminders. Due reminders are generated when notifications are fetched; they are not background email or push notifications. Dashboards and notification counts refresh periodically while the site is open.
+- **Teams:** students select an eligible opportunity to create a team, browse teams, track their join request status and accept or decline requests as a leader. Find teammates lists active students who opt in through their profiles.
+- **Opportunity management:** approved organizations can create and edit opportunities with skills and interests, review applicants, and close applications without deleting the opportunity. Editing an approved opportunity requires admin reapproval. The organization can edit its industry and contact email independently of its login email.
 - **Pictures:** organizations add an optional cover picture to an opportunity (a coloured default cover is shown when there is none). Students add a profile photo on their profile page. Files are saved in `backend/uploads/` and served at `/uploads/...`.
-- **Security:** logout makes the token stop working immediately. Five wrong passwords for one email block login for 15 minutes (cleared when the backend restarts). Passwords are 8 to 20 characters.
+- **Security:** authenticated sessions use per-tab session storage and server-verified identity on reload. The client does not create local accounts or bypass OTP when the server is unavailable. Online logout revokes the token in the running backend and clears the tab session; offline logout clears the local session but cannot contact the server. Tokens expire after 60 minutes. The revocation list and login throttling are in memory and are cleared on backend restart. Five wrong passwords for one email block login for 15 minutes. Passwords are 8 to 20 characters (the backend also limits UTF-8 byte length).
 
 ### Demo accounts
 Created by `seed.sql`. The password for all of them is the one you hashed (`Demo@1234` in the example above).
@@ -151,7 +192,7 @@ New student accounts created through the website need a working `SMTP_EMAIL` / `
 3. Push and open a **pull request into `dev`**. At least one teammate must review and approve it.
 4. After approval, merge. At the end of each sprint, `dev` is tested and merged into `main`.
 
-**Never commit `.env` or any password/key.**
+**Never commit `.env`, real credentials, tokens, personal data, uploaded pictures or database backups.**
 
 ## Reporting problems 
 Open a GitHub Issue: title, description, steps to reproduce, affected module. The Project Manager sets the priority label and assigns it. The fix goes on its own branch; a tester verifies it and closes the issue. Requirement or schedule changes use the **change request** template.
