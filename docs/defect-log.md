@@ -1,5 +1,13 @@
 # Bloom — Defect and Observation Log
 
+**Version 2.0 — Final local QA update | December 11, 2026**
+
+**Current disposition:** 17 mandatory fixes and 24 enhancement items addressed and retested in the reported local scope; E21 retains a browser-dependent limitation. Two original API documentation observations remain open for review. The final automated regression passed 83 of 83 tests. See Sections 7–10 for current issue status and limitations.
+
+## Initial QA record — December 4, 2026
+
+The following original sections are retained as a historical baseline. Their dates, statuses, counts, observations and conclusions describe that phase only; the final update below supersedes them for current status.
+
 ## 1. Overview
 
 | Item | Details |
@@ -297,3 +305,81 @@ This log will be updated as additional testing, issue investigation, and regress
 ## 6. Security and Confidentiality
 
 Actual passwords, JWT values, database credentials, SMTP application passwords, and other confidential configuration values must not be included in this document or published through GitHub Issues.
+
+## 7. Final Update — Original Observations
+
+| ID | Current status | Resolution / follow-up evidence |
+|---|---|---|
+| OBS-01 | Resolved | Local database configuration corrected; authentication and subsequent local regression completed. |
+| OBS-02 | Resolved locally | SMTP configured and real email verification workflow reported successful. OTP automated regression also passed. SMTP remains an external configuration dependency. |
+| OBS-03 | Resolved within local scope | Current logout records the JWT identifier in a server-side revocation dictionary; protected requests check that dictionary. Frontend logout clears session data, including on network failure. Revocation state is in memory, not persistent across server restarts or shared across processes. Offline logout cannot guarantee immediate server-side revocation. |
+| OBS-04 | Recorded | Invalid email is rejected; the initial HTTP status expectation discrepancy is retained. |
+| OBS-05 | Open — documentation | Complete OpenAPI error-response documentation has not been verified. |
+| OBS-06 | Requires review — documentation | Repository setup and database documentation updated. Full reconciliation with the previously submitted design document has not been verified. |
+
+## 8. Mandatory Fixes — Final Retest Register
+
+The following IDs are the subsequent QA tracking identifiers, not replacements for the original OBS or STS identifiers. “Verified” refers to the reported targeted and final local QA checks; it does not imply exhaustive testing of every input or environment.
+
+| ID | Issue / required functionality | Resolution and verification | Status |
+|---|---|---|---|
+| M01 | Applicant details | Organization can inspect its applicants' detailed profiles; owner-only access checks and manual review completed. | Verified |
+| M02 | Organization profile editing | Profile fields persist, including industry and independent contact email; registration defaults contact email to account email. Admin review and manual persistence checks completed. Existing industry values are not backfilled. | Verified |
+| M03 | Opportunity keyword search | Keyword search, no-result and clear-search behavior manually checked. | Verified |
+| M04 | Close applications | Closing an approved opportunity ends the application period without deleting the listing; expired application restrictions checked. | Verified |
+| M05 | New application notification | Organization receives a notification for a new application; targeted tests and manual flow completed. | Verified |
+| M06 | Admin notifications | New organization and opportunity submissions notify admin; approval and notification flows checked. | Verified |
+| M07 | Offline opportunity city | Missing city rejected for offline opportunities; targeted and manual validation completed. | Verified |
+| M08 | Opportunity date validation | Required dates and ordering enforced; same-day dates allowed; missing and inconsistent dates checked. | Verified |
+| M09 | Validation feedback | Opportunity form displays field-specific validation feedback; selected invalid inputs checked. | Verified |
+| M10 | Required skills and interests | Opportunity skills association added; create/edit, admin and student display, and interest filtering checked. | Verified |
+| M11 | Find teammates | Active opted-in students available to other students, excluding self; visibility changes checked. | Verified |
+| M12 | Calendar reminders | Set, edit, cancel and deliver reminders; duplicate prevention checked. Delivery is polling/request based. | Verified |
+| M13 | Organization notification state | Read/unread state and badge behavior checked. | Verified |
+| M14 | Application status updates | Under Review status and associated student notification checked. | Verified |
+| M15 | Admin review details | Full review details and read-only user profiles; approval workflow and re-review notification checked. | Verified |
+| M16 | Authentication fallback and session restoration | Removed local demo authentication fallback; verified server-backed identity, role restoration and network-failure behavior. | Verified |
+| M17 | Account identity and session isolation | Per-tab session storage, account-bound profile writes and stale-session guards. Automated and manual multi-tab isolation checks passed; affected original profile restored. The pre-fix root cause was suspected shared session state, not conclusively reproduced. | Verified |
+
+## 9. Enhancement Register
+
+| ID | Enhancement and observed verification | Status |
+|---|---|---|
+| E01 | Student notification unread state and badge. | Verified |
+| E02 | Organization notification unread state and badge. | Verified |
+| E03 | Disable Apply for expired opportunities. | Verified |
+| E04 | Already-applied state prevents repeat application. | Verified |
+| E05 | Team join status reflects pending/accepted/declined state. | Verified |
+| E06 | Team creation selection restricted to eligible opportunities. | Verified |
+| E07 | Pending/rejected organizations cannot access opportunity creation. | Verified |
+| E08 | Admin review details scroll into view. | Verified |
+| E09 | Organization name displayed instead of only its ID. | Verified |
+| E10 | Admin user role filtering. | Verified |
+| E11 | Admin user names displayed. | Verified |
+| E12 | Admin user emails displayed. | Verified |
+| E13 | Demo authentication hint removed. | Verified |
+| E14 | Technical API footer text removed. | Verified |
+| E15 | Withdrawal confirmation; cancellation preserves application. | Verified |
+| E16 | Application deadline hidden for opportunities without applications. | Verified |
+| E17 | Find Team restricted to applicable opportunities. | Verified |
+| E18 | Calendar event type label corrected. | Verified |
+| E19 | Saved state prevents repeat save. | Verified |
+| E20 | Session restoration after page refresh. | Verified |
+| E21 | Date/time control display checked with English browser settings. Native controls remain browser/locale dependent. | Verified with limitation |
+| E22 | Calendar reminder settings and cancellation. | Verified |
+| E23 | Periodic data refresh checked across approval and application views. | Verified |
+| E24 | Admin read-only user profile views. | Verified |
+
+**Register disposition:** 17/17 mandatory items verified; 23/24 enhancement items verified without a recorded item-specific limitation, and 1/24 verified with the E21 limitation. These counts are work-item counts, not test-case counts or code coverage.
+
+## 10. Remaining Risks and Closure Conditions
+
+- OBS-05 and OBS-06 remain documentation follow-up items; they are not represented as fixed. Previously submitted academic documents remain unchanged.
+- Local session revocation is process-local and nonpersistent. Multi-instance deployment and restart behavior require separate verification and design review.
+- Reminders are delivered through notification requests/polling; no independent background delivery service was verified.
+- Team capacity checks covered sequential operations, not simultaneous load or race conditions.
+- Browser-native control language may vary; responsive checks used browser emulation rather than physical-device coverage.
+- Performance, load, production HTTPS, uptime, and recovery testing were not established by this local QA cycle.
+- Final backend run reported 308 warnings; the warning list was not supplied for individual classification.
+- Database cleanup preserved the intended QA student and selected original records; counts and selected values were checked, not a complete field-by-field restoration audit.
+- This log records reported implementation and retest results, not a guarantee of defect-free operation or a comprehensive security audit.

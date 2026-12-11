@@ -1,5 +1,14 @@
 # Bloom — Test Execution Report
 
+**Version 2.0 — Final local QA update | December 11, 2026**
+
+**Tested implementation branch:** `feature/qa-fixes`
+**Final local result:** 69/69 backend tests, 14/14 frontend tests, successful production build and reported successful local acceptance smoke checks. See Sections 10–15 for the final results and limitations.
+
+## Initial QA record — December 4, 2026
+
+The following original sections are retained as a historical baseline. Their dates, statuses, counts, observations and conclusions describe that phase only; the final update below supersedes them for current status.
+
 ## 1. Test Overview
 
 | Item | Details |
@@ -178,3 +187,111 @@ The completed tests demonstrate that Bloom's core authentication, role-based aut
 However, additional testing is required to complete email verification, token expiration, frontend logout, and provisional authorization checks.
 
 This report represents the current QA testing phase and does not constitute final system acceptance or a comprehensive security audit.
+
+## 10. Final Test Scope and Evidence — December 11, 2026
+
+The final local QA cycle extended the initial API and database checks to student, organization and administrator workflows, frontend integration, regression tests, account isolation, responsive layout and a production build. The final implementation branch is `feature/qa-fixes`; the report files are maintained on the QA reporting branch.
+
+| Evidence | Result |
+|---|---|
+| Initial backend automated suite | 38 tests passed, as reported before the fix cycle. |
+| Earlier STS execution | 45/46 reported passed; the outstanding SMTP-related case was subsequently retested after local configuration. This is a historical result, not a new execution of every STS case. |
+| Final backend suite | 69 passed, 0 failed, 308 warnings, 113.90 s. |
+| Final frontend suite | 14 passed, 0 failed, 0 skipped, 536.5849 ms. |
+| Frontend production build | Vite v8.3.8; 28 modules transformed; completed in 460 ms. |
+| Local acceptance smoke checks | Reported passed for Student, Organization and Admin after test data cleanup. |
+| Dependency verification | `pip check` reported no broken requirements; dry-run requirements installation found required packages already installed. |
+| Repository baseline for delivery | `fd45a7c` (setup/database documentation); preceding `22ff18c` adds account isolation and permission tests. Working tree reported clean; 19 local commits ahead of the then-known `origin/dev`. Remote integration not yet verified at report preparation. |
+
+### 10.1 Follow-up to Initial Test Results
+
+| Original reference | Follow-up disposition |
+|---|---|
+| TC-AUTH-07, TC-AUTH-12 | Student registration and email verification reported successful after SMTP configuration. |
+| TC-AUTH-13 | OTP automated tests included in successful regression; a separate final manual incorrect-OTP trace was not supplied. |
+| TC-AUTH-14 | Frontend token removal, offline logout and independent tab sessions tested. Current backend checks revoked JWT identifiers in memory. Persistence across restart is not established. |
+| TC-RBAC-04, 09, 10, 12 | Subsequent admin access, approval restrictions and cross-account permission checks provide additional evidence. The original provisional rows remain unchanged as historical results; individual original HTTP traces are not reproduced here. |
+| TC-SEC-03 | Expired-token rejection reported verified during follow-up; frontend invalid/expired-session handling also passed automated tests. |
+| TC-SEC-07 | Final `git check-ignore` and `git ls-files -- backend/.env` confirmed local environment file ignored and not currently tracked. This does not prove historical Git secrecy. |
+
+## 11. Additional Manual and Integration Testing
+
+| ID | Scenario | Reported observed result | Status |
+|---|---|---|---|
+| T01 | Organization registration through frontend | Registration submitted with pending approval. | PASS |
+| T02 | Pending organization attempts opportunity creation | Creation restricted until approval. | PASS |
+| T03 | Admin notification workflow | New organization and opportunity submissions notified admin. | PASS |
+| T04 | Calendar reminder lifecycle | Set, edit, cancel and deliver; no duplicate observed. | PASS |
+| T05 | Account isolation and permissions | Separate student sessions, account-bound writes and cross-account restrictions checked; targeted backend tests also passed. | PASS |
+| T06 | Team capacity and join state | Full team restricted further joins in sequential test; join state displayed. | PASS |
+| T07 | Approved opportunity edited | Returns to pending review; admin notified; reapproval reflected in student view. | PASS |
+| T08 | Application-disabled opportunity | Application rejected by backend; frontend restricts application. | PASS |
+| T09 | Rejection reason notification | Organization receives rejection reason. | PASS |
+| T10 | Responsive layouts | Student, Organization and Admin checked at 390, 768 and 1440 px using browser emulation. | PASS |
+| T11 | Final regression and local acceptance | Backend and frontend suites passed, production build succeeded, local smoke checks reported passed. | PASS |
+
+**Additional check summary:** 11/11 reported passed within the specified scope. These checks overlap the fix and regression registers and must not be added to the automated test count.
+
+## 12. Final Automated Regression
+
+| Suite | Executed | Passed | Failed | Pass rate |
+|---|---:|---:|---:|---:|
+| Backend (Pytest) | 69 | 69 | 0 | 100% |
+| Frontend (Node.js test runner) | 14 | 14 | 0 | 100% |
+| **Total** | **83** | **83** | **0** | **100%** |
+
+The 100% pass rate describes the executed automated tests, not code coverage, requirement coverage or absence of defects. The backend warning count is recorded without assuming that every warning is harmless. Targeted test-run counts are not added to the final totals because suites overlap.
+
+### 12.1 Reproduction Commands
+
+From the repository root, using Git Bash with the backend environment activated and frontend dependencies installed:
+
+```bash
+cd backend
+source .venv/Scripts/activate
+python -m pytest -v
+cd ..
+node --test frontend/tests/*.test.mjs
+cd frontend
+npm run build
+```
+
+The final frontend suite verified role restoration using server identity, invalid/expired session rejection, absence of local demo account fallback, logout and offline cleanup, independent tab identities, account-bound profile writes, and stale-response protection. The production build is a separate build check, not an extra automated test.
+
+## 13. Database and Delivery Verification
+
+The updated database schema contains 17 tables, including the new `opportunity_skills` association. Existing databases require the repository's migration instructions; fresh databases use the updated schema. Two migration files are present: `001_opportunity_skills.sql` and `002_organization_contact.sql`.
+
+A local database backup was exported before test data cleanup. Temporary QA records were removed, selected original values restored, and one QA student retained intentionally. Final reported counts after cleanup:
+
+| Table | Records |
+|---|---:|
+| users | 29 |
+| opportunities | 26 |
+| teams | 3 |
+| applications | 16 |
+| saved_events | 18 |
+| team_join_requests | 3 |
+| team_members | 8 |
+| notifications | 12 |
+
+Selected student identities, organization approval states and an original application status were verified. This is not a full comparison against every seed field, a restore test, or an assertion that all QA artifacts were removed. The database backup was kept outside the repository; no confidential backup or credentials are included in this report.
+
+The repository README, database documentation, ERD and ignore rules were updated. Requirements and frontend dependencies were reviewed in the existing local environment. A clean-environment installation was not executed. Environment files, the local virtual environment, `node_modules`, frontend build output and the upload directory were checked against Git ignore rules; historical secret scanning and remote branch review are separate delivery checks.
+
+## 14. Limitations and Outstanding Verification
+
+- Local testing does not establish production HTTPS, availability, recovery, performance or concurrent-user requirements. Comprehensive penetration testing and cross-browser/physical-device validation were not performed.
+- Team capacity was checked sequentially rather than under concurrent requests.
+- Reminder delivery depends on notification fetching/polling and was not verified as an independent background service while signed out.
+- Native date/time control language depends on browser settings; English browser behavior was checked, not all locales.
+- JWT revocation is held in process memory. Persistent or multi-instance revocation is outside verified scope; offline logout clears local state but may not revoke the remote token immediately.
+- No individual analysis of the 308 backend warnings was supplied with the final test summary.
+- API error-response documentation and complete endpoint reconciliation with the submitted design remain follow-up observations (OBS-05 and OBS-06).
+- The previously submitted STS and other academic documents are unchanged. The baseline and final counts in this report describe distinct scopes and should not be combined.
+
+## 15. Final Local QA Conclusion
+
+The reported local final acceptance smoke checks and all 83 automated regression tests passed. All 17 mandatory fix items were verified, and all 24 enhancement items were addressed, including one with a browser-dependent limitation. The 11 additional tracked checks passed. The production frontend build also succeeded.
+
+The tested local implementation is ready for repository integration review, subject to the limitations above, final branch comparison and normal team approval. This conclusion does not certify an untested deployment or guarantee that no defects remain.
