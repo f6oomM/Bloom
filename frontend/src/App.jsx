@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import StudentNavbar from './components/student/StudentNavbar'
 import AuthPage from './pages/student/AuthPage'
@@ -9,7 +9,7 @@ import CalendarPage from './pages/student/CalendarPage'
 import TeamsPage from './pages/student/TeamsPage'
 import NotificationsPage from './pages/student/NotificationsPage'
 import StudentProfile from './pages/student/StudentProfile'
-import { apiRequest, isDemoToken, restoreAuthSession, endAuthSession, setAuthSession, accountRequest, imageSrc, uploadImage } from './services/api'
+import { apiRequest, isDemoToken, restoreAuthSession, endAuthSession, setAuthSession, accountRequest, assertActiveSession, imageSrc, uploadImage } from './services/api'
 
 const API = import.meta.env.VITE_API_URL || '/api'
 const titleCase = value => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase())
@@ -21,7 +21,7 @@ async function request(path, token, method = 'GET', body) {
   if (!response.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : data?.detail ? JSON.stringify(data.detail) : `Request failed (${response.status})`)
   return data
 }
-function OrganizationProfilePage({ session }) {
+function OrganizationProfilePage({ session, approvalStatus }) {
   const [profile, setProfile] = useState(null)
   const [draft, setDraft] = useState(null)
   const [editing, setEditing] = useState(false)
@@ -42,9 +42,9 @@ function OrganizationProfilePage({ session }) {
       .catch(e => { if (active) setError(e.message) })
       .finally(() => { if (active) setBusy(false) })
     return () => { active = false }
-  }, [token])
+  }, [token, approvalStatus])
 
-  const approved = profile?.approval_status === 'approved'
+  const approved = approvalStatus === 'approved' && profile?.approval_status === 'approved'
   const canEdit = approved && editing && !busy
   const change = (key, value) => setDraft(d => ({ ...d, [key]: value }))
 
@@ -135,20 +135,25 @@ function App() {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  const [orgApproval, setOrgApproval] = useState(null)
+  const [refreshWarning, setRefreshWarning] = useState('')
+  const refreshVersion = useRef(0)
+  const canPublish = role === 'Organization' && orgApproval === 'approved'
+  useEffect(() => { document.documentElement.lang = 'en' }, [])
   const [form, setForm] = useState(emptyForm)
   const [formErrors, setFormErrors] = useState({})
   const [formError, setFormError] = useState('')
   const [options, setOptions] = useState(null)
   const [optionsError, setOptionsError] = useState('')
   useEffect(() => {
-    if (!session || role !== 'Organization' || page !== 'Add Opportunity') return
+    if (!session || role !== 'Organization' || page !== 'Add Opportunity' || !canPublish) return
     let active = true
     setOptions(null); setOptionsError('')
     request('/organizations/opportunity-options', session.access_token)
       .then(data => { if (active) setOptions(data) })
       .catch(e => { if (active) setOptionsError(e.message) })
     return () => { active = false }
-  }, [session, role, page])
+  }, [session, role, page, canPublish])
 
   const [portalMode, setPortalMode] = useState('student') // 'student' | 'staff' | 'auth'
   const [studentUser, setStudentUser] = useState(null)
@@ -208,42 +213,65 @@ function App() {
   const red = button + ' bg-red-600 hover:bg-red-700'
   const api = (path, method, body) => request(path, session.access_token, method, body)
   const notificationPath = role === 'Admin' ? '/admin/notifications' : '/organizations/me/notifications'
-  async function refresh() {
-    setLoaded(false)
+  async function refresh(isCurrent = () => true) {
+    const version = ++refreshVersion.current
     const mapOpp = o => ({ ...o, category: titleCase(o.type), deadline: date(o.application_deadline), organization: o.organization_name || o.organization_id, status: titleCase(o.status) })
+    const valid = () => {
+      if (!isCurrent() || version !== refreshVersion.current) return false
+      try { assertActiveSession(session); return true } catch { return false }
+    }
     if (role === 'Admin') {
-      const [orgs, opps, accounts] = await Promise.all([api('/admin/organizations/pending'), api('/admin/opportunities/pending'), api('/admin/users')])
+      const [orgs, opps, accounts, items] = await Promise.all([api('/admin/organizations/pending'), api('/admin/opportunities/pending'), api('/admin/users'), api(notificationPath)])
+      if (!valid()) return
       setOrganizations(orgs.map(o => ({ ...o, id: o.user_id, status: titleCase(o.approval_status) })))
       setOpportunities(opps.map(mapOpp))
       setUsers(accounts.map(u => ({ ...u, role: titleCase(u.role), status: u.is_active ? 'Active' : 'Suspended' })))
-      setNotifications(await api(notificationPath))
+      setNotifications(items)
     } else {
-      const opps = await api('/organizations/me/opportunities')
+      const [opps, profile, items] = await Promise.all([api('/organizations/me/opportunities'), api('/organizations/me/profile'), api(notificationPath)])
       const groups = await Promise.all(opps.map(async o => (await api(`/organizations/me/opportunities/${o.id}/applications`)).map(a => ({ ...a, id: a.application_id, student: a.student_name, opportunity: o.title, status: titleCase(a.status) }))))
+      if (!valid()) return
+      setOrgApproval(profile.approval_status)
       setOpportunities(opps.map(mapOpp))
       setApplications(groups.flat())
-      setNotifications(await api(notificationPath))
+      setNotifications(items)
     }
+    setRefreshWarning('')
     setLoaded(true)
   }
   useEffect(() => {
     if (!session) return
-    setBusy(true)
-    refresh().catch(e => setMessage(e.message)).finally(() => setBusy(false))
-  }, [session])
-  // Refresh the staff badge while the dashboard is open.
-  useEffect(() => {
-    if (!session || !['Organization', 'Admin'].includes(role) || !loaded || busy) return
     let active = true
-    const refreshNotifications = async () => {
-      try {
-        const items = await request(notificationPath, session.access_token)
-        if (active) setNotifications(items)
-      } catch { /* Keep the last successful count on a temporary network error. */ }
+    setBusy(true)
+    refresh(() => active).catch(e => { if (active) setMessage(e.message) }).finally(() => { if (active) setBusy(false) })
+    return () => { active = false; refreshVersion.current++ }
+  }, [session])
+  // Refresh lists and approval status, without unmounting an open form.
+  useEffect(() => {
+    if (!session || !loaded || busy) return
+    let active = true
+    let running = false
+    const poll = async () => {
+      if (!active || running || document.hidden) return
+      running = true
+      try { await refresh(() => active) }
+      catch { if (active) setRefreshWarning('Unable to refresh data. Showing the last successful results.') }
+      finally { running = false }
     }
-    const timer = window.setInterval(refreshNotifications, 15000)
-    return () => { active = false; window.clearInterval(timer) }
+    const timer = window.setInterval(poll, 15000)
+    window.addEventListener('focus', poll)
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', poll) }
   }, [session, role, loaded, busy, notificationPath])
+  // Close an approval panel if another reviewer has already handled it.
+  useEffect(() => {
+    if (role !== 'Admin' || !['Organizations', 'Opportunities'].includes(page)) return
+    const rows = page === 'Organizations' ? organizations : opportunities
+    setSelected(previous => {
+      if (!previous) return null
+      const latest = rows.find(row => row.id === previous.id)
+      return !latest ? null : JSON.stringify(latest) === JSON.stringify(previous) ? previous : latest
+    })
+  }, [role, page, organizations, opportunities])
   // Load the student badge before the Notifications page is ever opened.
   // That page manages its own updates while mounted; resume polling elsewhere.
   useEffect(() => {
@@ -264,6 +292,7 @@ function App() {
     return () => { active = false; window.clearInterval(timer) }
   }, [studentUser, studentTab, portalMode])
   async function markStaffNotificationRead(id) {
+    refreshVersion.current++
     setBusy(true); setMessage('')
     try {
       await api(`${notificationPath}/${id}/read`, 'PATCH')
@@ -279,12 +308,15 @@ function App() {
     } catch (e) { setMessage(e.message) } finally { setBusy(false) }
   }
   async function logout() {
+    refreshVersion.current++
+    setOrgApproval(null); setRefreshWarning('')
     setBusy(true)
     await endAuthSession()
     setSession(null); setOrganizations([]); setOpportunities([]); setUsers([]); setApplications([]); setNotifications([]); setSelected(null); setEditing(null); setForm(emptyForm()); setMessage(''); setLoaded(false); setBusy(false)
   }
-  function navigate(next) { setPage(next); setSelected(null); setMessage(''); setFormErrors({}); setFormError(''); if (next === 'Add Opportunity') { setEditing(null); setForm(emptyForm()) } }
+  function navigate(next) { if (next === 'Add Opportunity' && !canPublish) return; setPage(next); setSelected(null); setMessage(''); setFormErrors({}); setFormError(''); if (next === 'Add Opportunity') { setEditing(null); setForm(emptyForm()) } }
   async function mutate(path, method, body, success, after, onError) {
+    refreshVersion.current++
     setBusy(true); setMessage('')
     try { await api(path, method, body); after?.(); setMessage(success); try { await refresh() } catch (e) { setMessage(success + ' Refresh failed: ' + e.message) } }
     catch (e) { setMessage(e.message); onError?.(e.message) } finally { setBusy(false) }
@@ -298,6 +330,7 @@ function App() {
   const updateOpp = (id, status) => review('opportunities', id, status)
   function saveOpportunity(e) {
     e.preventDefault()
+    if (!canPublish) { setFormError('Your organization must be approved before publishing opportunities.'); return }
     setMessage(''); setFormError('')
     const errors = {}
     if (!options) { setFormError('Skills and interests could not be loaded. Reopen this form and try again.'); return }
@@ -331,6 +364,7 @@ function App() {
     }
   }
   function startEdit(item) {
+    if (!canPublish) return
     setEditing(item.id)
     setForm({ ...emptyForm(), title: item.title, description: item.description, category: item.type, deadline: date(item.application_deadline), city: item.city || '', start_date: date(item.start_date), end_date: date(item.end_date), is_online: !!item.is_online, requires_application: item.requires_application ?? true, max_team_size: item.max_team_size ?? '', image_url: item.image_url || '', skill_ids: item.skill_ids || [], interest_ids: item.interest_ids || [] })
     setPage('Add Opportunity'); setMessage(''); setFormErrors({}); setFormError('')
@@ -577,12 +611,13 @@ function App() {
         {(role === 'Admin' ? adminPages : orgPages).map(item => (
           <button
             key={item}
-            disabled={busy}
+            disabled={busy || (item === 'Add Opportunity' && !canPublish)}
+            title={item === 'Add Opportunity' && !canPublish ? 'Organization approval required' : undefined}
             onClick={() => navigate(item)}
             className={`mb-2 block w-full rounded-lg p-3 text-left text-sm ${
               page === item
                 ? 'bg-emerald-100 font-semibold text-emerald-700'
-                : 'text-gray-600 hover:bg-gray-100'
+                : 'text-gray-600 hover:bg-gray-100 disabled:opacity-50'
             }`}
           >
             <span className="flex items-center justify-between gap-2">
@@ -606,6 +641,11 @@ function App() {
         </div>
 
         {busy && <p className="mb-4 text-slate-500">Loading...</p>}
+        {refreshWarning && <p role="status" className="mb-4 text-sm text-amber-700">{refreshWarning}</p>}
+        {loaded && role === 'Organization' && <div className="mb-5 rounded-lg bg-white p-4 text-sm shadow-sm">
+          <span className="font-medium">Organization approval: </span><Status value={titleCase(orgApproval) || 'Unknown'} />
+          {!canPublish && <p className="mt-2 text-amber-800">Your organization must be approved before you can add or edit opportunities.</p>}
+        </div>}
         {!loaded && !busy && <button disabled={busy} className={pink} onClick={() => { setBusy(true); refresh().catch(e => setMessage(e.message)).finally(() => setBusy(false)) }}>Retry loading</button>}
         {message && (
           <div className="mb-5 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-800">
@@ -769,10 +809,10 @@ function App() {
         )}
 
         {loaded && role === 'Organization' && page === 'Profile' && (
-          <OrganizationProfilePage key={session.access_token} session={session} />
+          <OrganizationProfilePage key={session.access_token} session={session} approvalStatus={orgApproval} />
         )}
 
-        {loaded && role === 'Organization' && page === 'Add Opportunity' && (
+        {loaded && role === 'Organization' && page === 'Add Opportunity' && canPublish && (
           <form noValidate onSubmit={saveOpportunity} className="max-w-2xl rounded-xl bg-white p-6 shadow-sm">
             <h2 className="mb-6 text-xl font-bold">
               {editing !== null ? 'Edit Opportunity' : 'Create New Opportunity'}
@@ -956,7 +996,7 @@ function App() {
         {loaded && role === 'Organization' && page === 'My Opportunities' && (
           <>
             <button
-              disabled={busy}
+              disabled={busy || !canPublish}
               className={pink}
               onClick={() => {
                 setEditing(null)
@@ -976,9 +1016,9 @@ function App() {
                   <td className="p-4"><Status value={opp.status} />{opp.status === 'Approved' && opp.requires_application && applicationsClosed(opp) && <p className="mt-1 text-xs text-gray-500">Applications closed</p>}</td>
                   <td className="p-4">
                     <div className="flex gap-2">
-                      <button disabled={busy} className={pink} onClick={() => startEdit(opp)}>Edit</button>
-                      {opp.status === 'Approved' && opp.requires_application && !applicationsClosed(opp) && <button disabled={busy} className={pink} onClick={() => closeOpportunity(opp.id)}>Close applications</button>}
-                      <button disabled={busy} className={red} onClick={() => deleteOpportunity(opp.id)}>Delete</button>
+                      <button disabled={busy || !canPublish} className={pink} onClick={() => startEdit(opp)}>Edit</button>
+                      {opp.status === 'Approved' && opp.requires_application && !applicationsClosed(opp) && <button disabled={busy || !canPublish} className={pink} onClick={() => closeOpportunity(opp.id)}>Close applications</button>}
+                      <button disabled={busy || !canPublish} className={red} onClick={() => deleteOpportunity(opp.id)}>Delete</button>
                     </div>
                   </td>
                 </tr>
@@ -1047,9 +1087,7 @@ function App() {
           </>
         )}
 
-        <p className="mt-8 text-xs text-gray-400">
-          Bloom • Connected to the project API.
-        </p>
+
       </main>
     </div>
   )

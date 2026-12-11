@@ -316,7 +316,7 @@ export default function CalendarPage() {
                   {!demo && (editingId === ev.event_id ? (
                     <div className="mt-2 space-y-2">
                       <label className="block text-xs font-medium text-slate-700" htmlFor={`reminder-${ev.event_id}`}>Reminder date and time</label>
-                      <input id={`reminder-${ev.event_id}`} type="datetime-local" value={reminderValue}
+                      <input id={`reminder-${ev.event_id}`} type="datetime-local" lang="en-US" value={reminderValue}
                         onChange={e => setReminderValue(e.target.value)} className="w-full rounded border border-slate-300 p-1 text-xs" />
                       <div className="flex flex-wrap gap-2 text-xs">
                         <button type="button" disabled={busy} onClick={() => updateReminder(ev.event_id)} className="rounded border px-2 py-1 cursor-pointer">Save reminder</button>
