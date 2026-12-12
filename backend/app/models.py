@@ -84,6 +84,13 @@ opportunity_interests = Table(
 )
 
 
+opportunity_skills = Table(
+    "opportunity_skills", Base.metadata,
+    Column("opportunity_id", ForeignKey("opportunities.id", ondelete="CASCADE"), primary_key=True),
+    Column("skill_id", ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 # ---------- accounts and profiles ----------
 class User(Base):
     __tablename__ = "users"
@@ -129,6 +136,7 @@ class StudentProfile(Base):
     bio: Mapped[str | None] = mapped_column(Text)
     github_url: Mapped[str | None] = mapped_column(String(255))
     linkedin_url: Mapped[str | None] = mapped_column(String(255))
+    photo_url: Mapped[str | None] = mapped_column(String(255))  # profile picture, e.g. /uploads/<id>.jpg
     looking_for_team: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
                                                    server_default="0", index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now(),
@@ -146,6 +154,8 @@ class OrganizationProfile(Base):
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
+    industry: Mapped[str | None] = mapped_column(String(100))
+    contact_email: Mapped[str | None] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text)
     website: Mapped[str | None] = mapped_column(String(255))
     city: Mapped[str | None] = mapped_column(String(100))
@@ -176,6 +186,7 @@ class Opportunity(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     type: Mapped[OpportunityType] = mapped_column(_enum(OpportunityType, "opportunity_type"), nullable=False)
     city: Mapped[str | None] = mapped_column(String(100), index=True)
+    image_url: Mapped[str | None] = mapped_column(String(255))  # cover picture, e.g. /uploads/<id>.jpg
     is_online: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     start_date: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     end_date: Mapped[datetime | None] = mapped_column(DateTime)
@@ -192,6 +203,7 @@ class Opportunity(Base):
 
     organization = relationship("OrganizationProfile", back_populates="opportunities")
     interests = relationship("Interest", secondary=opportunity_interests)
+    skills = relationship("Skill", secondary=opportunity_skills)
     applications = relationship("Application", back_populates="opportunity", cascade="all, delete-orphan")
     teams = relationship("Team", back_populates="opportunity", cascade="all, delete-orphan")
 
@@ -301,3 +313,22 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
 
     user = relationship("User", back_populates="notifications")
+
+
+class EmailVerification(Base):
+    """One-time password (OTP) sent to a student's email when registering."""
+ 
+    __tablename__ = "email_verifications"
+    __table_args__ = (Index("idx_ev_user", "user_id", "is_used"),)
+ 
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    code_hash: Mapped[str] = mapped_column(String(255), nullable=False)  # hashed, never plain text
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    is_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now()
+    )

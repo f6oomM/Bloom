@@ -31,6 +31,7 @@ CREATE TABLE student_profiles (
   bio              TEXT,
   github_url       VARCHAR(255),
   linkedin_url     VARCHAR(255),
+  photo_url        VARCHAR(255),                       -- profile picture, e.g. /uploads/<id>.jpg
   looking_for_team BOOLEAN NOT NULL DEFAULT FALSE,     -- visible in hackathon teammate search
   updated_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_sp_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -70,6 +71,8 @@ CREATE TABLE student_skills (
 CREATE TABLE organization_profiles (
   user_id          INT PRIMARY KEY,
   name             VARCHAR(150) NOT NULL,
+  industry         VARCHAR(100) NULL,
+  contact_email    VARCHAR(255) NULL,
   description      TEXT,
   website          VARCHAR(255),
   city             VARCHAR(100),
@@ -94,6 +97,7 @@ CREATE TABLE opportunities (
   description          TEXT NOT NULL,
   type                 ENUM('hackathon','internship','coop','volunteer','workshop','seminar') NOT NULL,
   city                 VARCHAR(100),
+  image_url            VARCHAR(255) NULL,              -- cover picture, e.g. /uploads/<id>.jpg
   is_online            BOOLEAN NOT NULL DEFAULT FALSE,
   start_date           DATETIME NULL,
   end_date             DATETIME NULL,
@@ -121,6 +125,14 @@ CREATE TABLE opportunity_interests (
   PRIMARY KEY (opportunity_id, interest_id),
   CONSTRAINT fk_oi_opp      FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE,
   CONSTRAINT fk_oi_interest FOREIGN KEY (interest_id)    REFERENCES interests(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE opportunity_skills (
+  opportunity_id INT NOT NULL,
+  skill_id       INT NOT NULL,
+  PRIMARY KEY (opportunity_id, skill_id),
+  CONSTRAINT fk_os_opp FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE CASCADE,
+  CONSTRAINT fk_os_skill FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 -- ---------------------------------------------------------------
@@ -208,4 +220,20 @@ CREATE TABLE notifications (
   CONSTRAINT fk_n_user FOREIGN KEY (user_id)        REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_n_opp  FOREIGN KEY (opportunity_id) REFERENCES opportunities(id) ON DELETE SET NULL,
   INDEX idx_n_user_read (user_id, is_read)
+) ENGINE=InnoDB;
+-- ---------------------------------------------------------------
+-- Email verification (OTP sent to a student when registering)
+-- The code is stored hashed, never as plain text. A student account
+-- is activated (users.is_active = TRUE) only after a valid code.
+-- ---------------------------------------------------------------
+CREATE TABLE email_verifications (
+  id         INT AUTO_INCREMENT PRIMARY KEY,
+  user_id    INT NOT NULL,
+  code_hash  VARCHAR(255) NOT NULL,                    -- hashed OTP, never plain text
+  expires_at DATETIME NOT NULL,                        -- e.g. 10 minutes after creation
+  attempts   TINYINT NOT NULL DEFAULT 0,               -- wrong guesses so far
+  is_used    BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ev_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_ev_user (user_id, is_used)
 ) ENGINE=InnoDB;

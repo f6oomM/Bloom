@@ -1,71 +1,142 @@
 # Bloom
 
-A student-opportunities website (hackathons, co-ops, internships, volunteering, workshops) with three interfaces: Student, Organization/Company, and Admin.
-Course project for CSC 305 (Software Engineering), IAU.
+Bloom is a website that helps university students find opportunities such as hackathons, internships, co-ops, volunteering and workshops. Organizations post opportunities, and an admin reviews them before students see them.
 
-**Stack:** FastAPI (Python) · React.js + Tailwind CSS · MySQL + SQLAlchemy · JWT · Figma · Git/GitHub
+Course project for CSC 305 (Software Engineering), Imam Abdulrahman Bin Faisal University (IAU).
 
-## Folders
-| Folder | Contents |
+## Features
+
+**Student**
+- Sign up with email verification (6-digit code), log in, and manage a profile with a photo, skills and interests
+- Browse, search and filter opportunities, save events and set reminders
+- Apply, track applications and withdraw them
+- Create or join teams, and accept or decline join requests as a team leader
+- In-app notifications
+
+**Organization**
+- Register, then post and edit opportunities (with an optional cover picture) after admin approval
+- Review applicants and accept or reject them
+- Edit the organization profile and see notifications
+
+**Admin**
+- Approve or reject organizations and opportunities
+- Manage users and see notifications
+
+## Tech stack
+
+| Part | Technology |
 |---|---|
-| `backend/` | FastAPI app (`app/`), the SQL schema (`database/`) and tests (`tests/`) |
-| `frontend/` | React + Tailwind app |
-| `docs/` | Project documents (SRS, SDS, STS, status reports; add a version number to the file name, e.g. `SRS_v1`) and the database diagram |
+| Frontend | React, Tailwind CSS, Vite |
+| Backend | FastAPI (Python), SQLAlchemy |
+| Database | MySQL 8 |
+| Security | JWT, bcrypt password hashing, email verification codes |
+| Testing | pytest (backend), Node test runner (frontend) |
 
-## Who works where
-Each person edits mainly their own files, which keeps merge conflicts rare.
+## Project structure
 
-| Member | Role | Files / folders |
-|---|---|---|
-| Weam Alshamrani | Backend | `backend/app/routers/auth.py`, `students.py` |
-| Ghofrane Hasnaoui | Backend | `backend/app/routers/organizations.py`, `opportunities.py`, `admin.py` |
-| Fatima AlSadiq | Frontend | `frontend/` (Figma designs and student pages) |
-| Jana Al Ramadhan | Frontend | `frontend/` (organization and admin dashboards) |
-| Fatimah Al Darwish | Database and Integration | `backend/database/`, `backend/app/models.py`, `database.py`, repository setup |
-| Fajr Alsmail | QA / Documentation | `backend/tests/`, `docs/` |
-| Raghad Alomari | Project Manager | `docs/`, GitHub issues and priorities |
-
-Need a new table or column? Ask Fatimah, or open a pull request that changes both `schema.sql` and `models.py`.
+```
+Bloom/
+|-- backend/
+|   |-- app/
+|   |   |-- main.py            FastAPI app
+|   |   |-- models.py          Database models
+|   |   |-- database.py        Database connection
+|   |   |-- notifications.py   Creates in-app notifications
+|   |   `-- routers/           auth, students, organizations, opportunities, admin, uploads
+|   |-- database/
+|   |   |-- schema.sql         MySQL schema (17 tables)
+|   |   |-- seed.sql           Demo data
+|   |   `-- migrations/        Updates for existing databases
+|   |-- tests/                 Automated tests
+|   |-- requirements.txt
+|   `-- .env.example           Template for your private .env
+|-- frontend/                  React app
+`-- docs/                      Project documents and database diagram
+```
 
 ## Getting started
 
-### 1. Database (MySQL 8)
-    mysql -u root -p < backend/database/schema.sql
-    mysql -u root -p -e "CREATE USER 'bloom_user'@'localhost' IDENTIFIED BY 'choose-a-password'; GRANT ALL ON bloom.* TO 'bloom_user'@'localhost';"
+You need Python 3.10+, Node.js, and MySQL 8.
+
+### 1. Database
+
+Open MySQL as root (`mysql -u root -p`), then run the schema and the optional demo data. Use forward slashes in the path, even on Windows:
+
+    source C:/path/to/Bloom/backend/database/schema.sql
+    source C:/path/to/Bloom/backend/database/seed.sql
+
+Create the application user:
+
+    CREATE USER 'bloom_user'@'localhost' IDENTIFIED BY 'choose-a-password';
+    GRANT ALL ON bloom.* TO 'bloom_user'@'localhost';
+
+Run the schema and seed only on a new, empty database. For an older database, apply the files in `backend/database/migrations/` in order instead.
 
 ### 2. Backend
-    cd backend
+
+From the `backend` folder:
+
     python -m venv .venv
-    .venv\Scripts\activate          # Windows   (Mac/Linux: source .venv/bin/activate)
-    pip install -r requirements.txt
-    cp .env.example .env            # then edit .env with your password and a secret key
-    uvicorn app.main:app --reload
+    .venv\Scripts\Activate.ps1        (Windows PowerShell)
+    source .venv/bin/activate          (macOS / Linux)
+    python -m pip install -r requirements.txt
+    copy .env.example .env             (Windows)   or   cp .env.example .env
 
-Open http://localhost:8000/docs (Swagger UI). `GET /health` should return `{"status":"ok"}`.
+Edit `.env`:
 
-Run the tests (from `backend/`): `python -m pytest`
+| Setting | Meaning |
+|---|---|
+| `DATABASE_URL` | `mysql+pymysql://bloom_user:YOUR_PASSWORD@localhost:3306/bloom` |
+| `JWT_SECRET_KEY` | A long random string: `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `SMTP_EMAIL`, `SMTP_APP_PASSWORD` | A Gmail address and its App Password (needs 2-Step Verification), used to send verification codes |
+| `CORS_ORIGINS` | Optional. Comma-separated allowed origins. Default: the local Vite server |
 
-Alternative to running `schema.sql`: `python -m app.init_db` creates the tables from the models.
+Start the server:
+
+    python -m uvicorn app.main:app --reload
+
+The API runs at http://localhost:8000 and its documentation at http://localhost:8000/docs.
 
 ### 3. Frontend
-The frontend developers create the React + Tailwind app inside the `frontend/` folder.
 
-## Git workflow (SPMP section 5.3)
-| Branch | Purpose | Who changes it |
-|---|---|---|
-| `main` | Final, working version | Only by merging `dev` after testing |
-| `dev` | Finished features combined and tested | Approved pull requests only |
-| `feature/<name>` | One task, e.g. `feature/student-profile` | The member doing that task |
+In a second terminal, from the `frontend` folder:
 
-1. Update `dev`, then branch from it: `git checkout dev && git pull && git checkout -b feature/<name>`
-2. Commit often. Messages start with a verb: `Add login endpoint`.
-3. Push and open a **pull request into `dev`**. At least one teammate must review and approve it.
-4. After approval, merge. At the end of each sprint, `dev` is tested and merged into `main`.
+    npm install
+    npm run dev
 
-**Never commit `.env` or any password/key.**
+Open http://localhost:5173. Start the backend first: the frontend forwards `/api` requests to it.
 
-## Reporting problems (SPMP section 5.4)
-Open a GitHub Issue: title, description, steps to reproduce, affected module. The Project Manager sets the priority label and assigns it. The fix goes on its own branch; a tester verifies it and closes the issue. Requirement or schedule changes use the **change request** template.
+## Demo accounts
+
+Created by `seed.sql`. All use the same demo password set in the seed file (`Demo@1234`).
+
+| Role | Email |
+|---|---|
+| Admin | `admin@bloom.test` |
+| Organization | `org.riyadh@bloom.test` |
+| Student | `noura.alharbi@bloom.test` |
+
+New student sign-ups through the website need the Gmail settings above.
+
+## Running the tests
+
+Backend (from `backend`, uses a temporary SQLite database, not your MySQL data):
+
+    python -m pytest -v
+
+Frontend (from `frontend`):
+
+    node --test tests/*.test.mjs
+    npm run build
 
 ## Team
-Raghad Alomari (Project Manager / Team Lead) · Weam Alshamrani, Ghofrane Hasnaoui (Backend) · Fatima AlSadiq, Jana Al Ramadhan (Frontend) · Fatimah Al Darwish (Database and Integration) · Fajr Alsmail (QA / Documentation)
+
+| Name | Role |
+|---|---|
+| Raghad Alomari | Project Manager |
+| Weam Alshamrani | Backend |
+| Ghofrane Hasnaoui | Backend |
+| Fatima AlSadiq | Frontend |
+| Jana Al Ramadhan | Frontend |
+| Fatimah Al Darwish | Database and Integration |
+| Fajr Alsmail | QA and Documentation |
